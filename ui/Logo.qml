@@ -2,8 +2,8 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 
-// Local tweak: a theme-coloured magnifier glyph (Nerd Font U+F002) in place of
-// the omacast logo. The original drew ui/logo.svg as an Image.
+// Local tweak: the Omarchy logo glyph (U+E900 in the omarchy font), in the
+// theme's text colour, in place of the omacast logo. The original drew ui/logo.svg as an Image.
 Item {
   id: logo
 
@@ -15,8 +15,8 @@ Item {
   Text {
     anchors.centerIn: parent
     textFormat: Text.PlainText
-    text: ""
-    font.family: Style.font.menuFamily
+    text: "\ue900"
+    font.family: "omarchy"
     font.pixelSize: Math.round(logo.size * 0.8)
     color: Commons.Color.menu.text
   }
