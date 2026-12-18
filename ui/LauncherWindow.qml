@@ -898,6 +898,12 @@ PanelWindow {
   }
 
 
+  // Local tweak: dim the background like the Omarchy menu does.
+  Rectangle {
+    anchors.fill: parent
+    color: Commons.Color.menu.scrim
+  }
+
   MouseArea {
     anchors.fill: parent
     onClicked: if (!window.backend.config.keepVisibleOnFocusLoss) window.dismissRequested()

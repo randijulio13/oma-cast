@@ -1,15 +1,23 @@
 import QtQuick
+import qs.Commons
+import qs.Commons as Commons
 
-// The omacast logo: logo.svg, the same drawing as the website's icon. It is
-// pixel art on a 30-unit grid, so size it with LauncherWindow.crispLogoSize().
-Image {
+// Local tweak: a theme-coloured magnifier glyph (Nerd Font U+F002) in place of
+// the omacast logo. The original drew ui/logo.svg as an Image.
+Item {
   id: logo
 
   property real size: 0
 
   width: size
   height: size
-  sourceSize.width: Math.round(size * Screen.devicePixelRatio)
-  sourceSize.height: Math.round(size * Screen.devicePixelRatio)
-  source: Qt.resolvedUrl("logo.svg")
+
+  Text {
+    anchors.centerIn: parent
+    textFormat: Text.PlainText
+    text: ""
+    font.family: Style.font.menuFamily
+    font.pixelSize: Math.round(logo.size * 0.8)
+    color: Commons.Color.menu.text
+  }
 }
