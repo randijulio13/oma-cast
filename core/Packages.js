@@ -18,8 +18,8 @@
 // checked against NAME_PATTERN (CLAUDE.md rule 6).
 
 var NAME_PATTERN = /^[A-Za-z0-9@_+][A-Za-z0-9@._+-]*$/
-var RESULT_LIMIT = 200
-var INSTALLED_LIMIT = 300
+var RESULT_LIMIT = 100
+var INSTALLED_LIMIT = 100
 
 // Two independent filters in one dropdown, kept as "status|repo".
 var DEFAULT_FILTER = "all|all"
@@ -99,9 +99,14 @@ function merge(repoPkgs, aurPkgs, foreign, explicit) {
   var out = repoPkgs.slice(), seen = {}
   var aurNames = {}
   for (var a = 0; a < (aurPkgs || []).length; a++) aurNames[aurPkgs[a].name] = true
+  // The AUR objects are reused between merges (copying ~130k of them stalls
+  // the shell), so their installed state is set fresh here every time.
   for (var i = 0; i < (aurPkgs || []).length; i++) {
     var p = aurPkgs[i]
-    if (p.name in foreign) { p.installed = true; p.installedVersion = foreign[p.name] }
+    var has = !!foreign && Object.prototype.hasOwnProperty.call(foreign, p.name)
+    p.installed = has
+    p.installedVersion = has ? foreign[p.name] : ""
+    p.explicit = false
     out.push(p)
   }
   Object.keys(foreign || {}).forEach(function(name) {
@@ -173,10 +178,12 @@ function filterLabel(filter) {
 
 function rank(p, needle) {
   var name = p.lname
-  if (name === needle) return 0
-  if (name.indexOf(needle) === 0) return 1
   var at = name.indexOf(needle)
-  if (at > 0) return /[-_.]/.test(name.charAt(at - 1)) ? 2 : 3
+  if (at === 0) return name.length === needle.length ? 0 : 1
+  if (at > 0) {
+    var c = name.charAt(at - 1)
+    return c === "-" || c === "_" || c === "." ? 2 : 3
+  }
   if (p.ldesc && p.ldesc.indexOf(needle) >= 0) return 4
   return -1
 }
@@ -188,34 +195,62 @@ function statusMatches(p, status) {
   return true
 }
 
-function matches(packages, query, filter) {
+// Best `limit` matches plus the total count. The list can hold ~150k
+// packages and this runs on the shell's UI thread for every keystroke, so it
+// keeps a small sorted window instead of sorting every hit: a one-letter
+// query matches tens of thousands of names.
+function matchTop(packages, query, filter, limit) {
   var f = parseFilter(filter)
   var needle = String(query || "").trim().toLowerCase()
   var words = needle.split(/\s+/).filter(function(w) { return w })
-  var hits = []
-  for (var i = 0; i < (packages || []).length; i++) {
-    var p = packages[i]
-    if (f.repo !== "all" && p.repo !== f.repo) continue
-    if (!statusMatches(p, f.status)) continue
-    if (!words.length) { hits.push({ pkg: p, score: 0 }); continue }
+  var max = limit > 0 ? limit : Infinity
+  var top = [], total = 0
+  var anyRepo = f.repo === "all", anyStatus = f.status === "all"
+  var list = packages || []
+
+  // With no query the list is alphabetical; with one, best match first. Same
+  // name and score: a sync repo beats the AUR; then list order (pacman.conf).
+  function before(a, b) {
+    if (words.length) {
+      if (a.score !== b.score) return a.score < b.score
+      if (a.pkg.name.length !== b.pkg.name.length) return a.pkg.name.length < b.pkg.name.length
+    }
+    if (a.pkg.lname !== b.pkg.lname) return a.pkg.lname < b.pkg.lname
+    var so = sourceOrder(a.pkg.repo) - sourceOrder(b.pkg.repo)
+    if (so) return so < 0
+    return a.i < b.i
+  }
+
+  for (var i = 0; i < list.length; i++) {
+    var p = list[i]
+    if (!anyRepo && p.repo !== f.repo) continue
+    if (!anyStatus && !statusMatches(p, f.status)) continue
+    var score = 0
     // Every word has to match; the ranks add up, so "python req" puts
     // python-requests above python-treq.
-    var score = 0
     for (var w = 0; score >= 0 && w < words.length; w++) {
       var r = rank(p, words[w])
       score = r < 0 ? -1 : score + r
     }
-    if (score >= 0) hits.push({ pkg: p, score: score })
+    if (score < 0) continue
+    total++
+    var hit = { pkg: p, score: score, i: i }
+    if (top.length >= max && !before(hit, top[top.length - 1])) continue
+    // Binary insert into the sorted window, then trim it.
+    var lo = 0, hi = top.length
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1
+      if (before(top[mid], hit)) lo = mid + 1
+      else hi = mid
+    }
+    top.splice(lo, 0, hit)
+    if (top.length > max) top.pop()
   }
-  function byName(a, b) { return a.pkg.lname < b.pkg.lname ? -1 : a.pkg.lname > b.pkg.lname ? 1 : 0 }
-  // With no query the list is alphabetical; with one, best match first.
-  // Same name and score: a sync repo beats the AUR. The index keeps the rest
-  // in pacman.conf order (QML's sort isn't stable).
-  for (var h = 0; h < hits.length; h++) hits[h].i = h
-  hits.sort(words.length
-    ? function(a, b) { return a.score - b.score || a.pkg.name.length - b.pkg.name.length || byName(a, b) || sourceOrder(a.pkg.repo) - sourceOrder(b.pkg.repo) || a.i - b.i }
-    : function(a, b) { return byName(a, b) || sourceOrder(a.pkg.repo) - sourceOrder(b.pkg.repo) || a.i - b.i })
-  return hits.map(function(h) { return h.pkg })
+  return { rows: top.map(function(h) { return h.pkg }), total: total }
+}
+
+function matches(packages, query, filter) {
+  return matchTop(packages, query, filter, 0).rows
 }
 
 function candidate(p) {
@@ -237,13 +272,22 @@ function sections(packages, query, filter) {
   // An empty search with no status picked lists what is installed: something
   // useful to scroll, and far fewer rows than every package there is.
   var effective = !needle && f.status === "all" ? "installed|" + f.repo : f.status + "|" + f.repo
-  var hits = matches(packages, needle, effective)
   var limit = needle ? RESULT_LIMIT : INSTALLED_LIMIT
-  var rows = hits.slice(0, limit).map(function(p) { return { candidate: candidate(p) } })
+  var found = matchTop(packages, needle, effective, limit)
+  var rows = found.rows.map(function(p) { return { candidate: candidate(p) } })
   if (!rows.length) return []
-  var count = hits.length > limit ? "first " + limit + " of " + hits.length : String(hits.length)
-  var title = needle ? (hits.length === 1 ? "1 package" : count + " packages") : filterLabel(effective) + " (" + count + ")"
+  var count = found.total > limit ? "first " + limit + " of " + found.total : String(found.total)
+  var title = needle ? (found.total === 1 ? "1 package" : count + " packages") : filterLabel(effective) + " (" + count + ")"
   return [{ id: "packages", title: title, rows: rows }]
+}
+
+function index(packages) {
+  var out = {}
+  for (var i = 0; i < (packages || []).length; i++) {
+    var p = packages[i]
+    out[p.repo + "/" + p.name] = p
+  }
+  return out
 }
 
 function find(packages, id) {
@@ -330,6 +374,6 @@ if (typeof module !== "undefined") {
     parseSearch: parseSearch, parseAurList: parseAurList, parseInfo: parseInfo, parseInstalled: parseInstalled, merge: merge,
     repos: repos, parseFilter: parseFilter, filterOptions: filterOptions, applyFilterOption: applyFilterOption,
     isActiveOption: isActiveOption, filterLabel: filterLabel,
-    matches: matches, sections: sections, find: find, detail: detail, actionsFor: actionsFor, command: command
+    matches: matches, matchTop: matchTop, sections: sections, index: index, find: find, detail: detail, actionsFor: actionsFor, command: command
   }
 }

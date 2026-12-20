@@ -4,18 +4,22 @@ import Quickshell.Io
 import "../core/Packages.js" as Packages
 
 // Packages: the sync repos (`pacman -Ss`, ~170 ms for ~16k packages) plus the
-// installed state (`pacman -Qqe`, `pacman -Qm`), reloaded each time the view
-// opens so the ✓ marks are fresh; the AUR name list (`yay -Sl aur`, ~2.5 s
-// for ~130k names) loads in the background and is kept for AUR_TTL_MS. Details
+// installed state (`pacman -Qqe`, `pacman -Qm`). Opening the view only checks
+// pacman's database times and reloads when they changed (an install, a
+// removal, a -Sy), because parsing and merging ~150k rows stalls the shell's
+// UI thread. The AUR name list (`yay -Sl aur`, ~2.5 s for ~130k names) loads
+// in the background and is kept for aurTtlMs. Details
 // (`pacman -Si` / `yay -Si`) are fetched for the selected row only and kept
 // until the next reload. Every command line here is constant apart from a
 // package name taken from those lists.
 Item {
   id: source
 
-  readonly property int aurTtlMs: 60 * 60 * 1000
+  readonly property int aurTtlMs: 12 * 60 * 60 * 1000
 
   property var packages: []
+  // "repo/name" → package, so the selected row's lookup isn't a scan.
+  property var byKey: ({})
   property var repoList: []
   property var info: ({})
   property bool aurAvailable: false
@@ -31,13 +35,20 @@ Item {
   property var foreign: ({})
   property int pending: 0
 
+  property string stamp: ""
+
+  // Cheap: one stat. The lists reload only when pacman's databases changed.
   function refresh() {
+    if (!stampProc.running) stampProc.running = true
+    if (!aurProc.running && Date.now() - source.aurLoadedAt > source.aurTtlMs) aurProc.running = true
+  }
+
+  function reload() {
     if (source.loading) return
     source.pending = 3
     repoProc.running = true
     explicitProc.running = true
     foreignProc.running = true
-    if (!aurProc.running && Date.now() - source.aurLoadedAt > source.aurTtlMs) aurProc.running = true
   }
 
   function partDone() {
@@ -46,9 +57,9 @@ Item {
   }
 
   function rebuild() {
-    // Fresh copies: merge marks installed/explicit on the AUR objects.
-    var aur = source.aurPkgs.map(function(p) { return Object.assign({}, p) })
-    source.packages = Packages.merge(source.repoPkgs, aur, source.foreign, source.explicit)
+    var merged = Packages.merge(source.repoPkgs, source.aurPkgs, source.foreign, source.explicit)
+    source.byKey = Packages.index(merged)
+    source.packages = merged
     source.repoList = Packages.repos(source.packages)
     source.info = ({})
     source.loaded()
@@ -57,14 +68,18 @@ Item {
   property var queue: []
   property string fetching: ""
 
-  // A package from the lists, never typed text.
+  // A package from the lists, never typed text. Called from the detail
+  // pane's binding, so the state change waits for the binding to finish
+  // (changing what it reads while it runs is a binding loop).
   function fetchInfo(pkg) {
     if (!pkg || pkg.repo === "local" || !Packages.NAME_PATTERN.test(pkg.name)) return
     var key = pkg.repo + "/" + pkg.name
-    if (source.info[key] || source.fetching === key) return
-    // Only the latest selection matters: drop anything still waiting.
-    source.queue = [key]
-    if (!details.running) source.next()
+    Qt.callLater(function() {
+      if (source.info[key] || source.fetching === key) return
+      // Only the latest selection matters: drop anything still waiting.
+      source.queue = [key]
+      if (!details.running) source.next()
+    })
   }
 
   function next() {
@@ -82,6 +97,19 @@ Item {
     if (!cmd) return false
     Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", cmd])
     return true
+  }
+
+  Process {
+    id: stampProc
+    command: ["bash", "-c", "stat -c %Y /var/lib/pacman/local /var/lib/pacman/sync/*.db 2>/dev/null | tr '\\n' ' '"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var next = text.trim()
+        if (next && next === source.stamp && source.packages.length) return
+        source.stamp = next
+        source.reload()
+      }
+    }
   }
 
   Process {

@@ -99,7 +99,7 @@ test("sections: empty search lists installed, rows carry no description, results
   for (let i = 0; i < Packages.RESULT_LIMIT + 5; i++) many.push(Packages.parseSearch("extra/lib" + i + " 1-1\n    x")[0])
   const capped = Packages.sections(many, "lib", "all|all")
   assert.strictEqual(capped[0].rows.length, Packages.RESULT_LIMIT)
-  assert.match(capped[0].title, /of 205/)
+  assert.match(capped[0].title, new RegExp("of " + (Packages.RESULT_LIMIT + 5) + " "))
   assert.deepStrictEqual(Packages.sections(pkgs, "zzz-none", "all|all"), [])
 })
 
@@ -158,4 +158,22 @@ test("parseInfo reads yay -Si: hyphenated labels and wrapped dependencies", () =
   assert.strictEqual(info["Out-of-date"], "No")
   const d = Packages.detail(Packages.parseAurList("aur x 1-1")[0], info)
   assert.match(d.text, /Depends on:\nglibc, java-runtime, libxi, freetype2/)
+})
+
+test("merge resets reused AUR objects", () => {
+  const aur = Packages.parseAurList("aur foo 1-1\naur bar 1-1")
+  Packages.merge([], aur, { foo: "1-1" }, { foo: true })
+  assert.strictEqual(aur[0].installed, true)
+  assert.strictEqual(aur[0].explicit, true)
+  Packages.merge([], aur, {}, {})
+  assert.strictEqual(aur[0].installed, false)
+  assert.strictEqual(aur[0].explicit, false)
+})
+
+test("matchTop keeps the best rows and counts every hit", () => {
+  const pkgs = Packages.parseSearch(Array.from({ length: 50 }, (_, i) => "extra/lib" + String(49 - i).padStart(2, "0") + " 1-1\n    x").join("\n"))
+  const top = Packages.matchTop(pkgs, "lib", "all|all", 3)
+  assert.strictEqual(top.total, 50)
+  assert.deepStrictEqual(top.rows.map(p => p.name), ["lib00", "lib01", "lib02"])
+  assert.deepStrictEqual(Packages.matches(pkgs, "lib", "all|all").slice(0, 3).map(p => p.name), ["lib00", "lib01", "lib02"])
 })

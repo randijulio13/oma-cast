@@ -54,7 +54,7 @@ Item {
 
   function call(method, data) { return Rpc.call(backend.registry, method, data) }
   function callSync(method, data) { return Rpc.callSync(backend.registry, method, data) }
-  function cancelSearch() { nativeSearch.cancel(); emojiSearch.cancel() }
+  function cancelSearch() { nativeSearch.cancel(); emojiSearch.cancel(); packageSearch.pending = null; packageSearch.stop() }
 
   function searchAsync(data, callback) {
     nativeSearch.cancel()
@@ -66,6 +66,13 @@ Item {
       })
       return
     }
+    // Packages matches ~150k names on this thread: let a burst of typing
+    // settle first, so only the last keystroke pays for a search.
+    if (query && view && view.kind === "package") {
+      packageSearch.pending = { data: data, callback: callback }
+      packageSearch.restart()
+      return
+    }
     if (!query || (view && view.kind !== "root")) {
       callback(backend.callSync("rootSearch.search", data))
       return
@@ -73,6 +80,17 @@ Item {
     nativeSearch.search(Ranker.transliterate(query.toLowerCase()), backend.searchContext().sensitivity, function(matches) {
       callback(backend.callSync("rootSearch.search", Object.assign({}, data, { fleaHits: matches })))
     })
+  }
+
+  Timer {
+    id: packageSearch
+    property var pending: null
+    interval: 90
+    onTriggered: {
+      var p = packageSearch.pending
+      packageSearch.pending = null
+      if (p) p.callback(backend.callSync("rootSearch.search", p.data))
+    }
   }
 
   NativeSearch {
@@ -421,7 +439,7 @@ Item {
 
   // --------------------------------------------------------------- packages
 
-  function packageEntry(id) { return Packages.find(packageSource.packages, id) }
+  function packageEntry(id) { return packageSource.byKey[String(id).replace(/^package:/, "")] || null }
 
   function packageAction(action, id) {
     var pkg = backend.packageEntry(id)
