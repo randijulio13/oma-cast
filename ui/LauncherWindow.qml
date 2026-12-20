@@ -658,7 +658,9 @@ PanelWindow {
       window.argFocus = next >= window.argDefs.length ? 0 : next
       return true
     }
-    if (key === Qt.Key_Backspace && !value) { window.argFocus--; return true }
+    // A held Backspace (auto-repeat) only deletes; stepping back to the
+    // previous field takes a fresh press, so emptying a pill can't overshoot.
+    if (key === Qt.Key_Backspace && !value) { if (!event.isAutoRepeat) window.argFocus--; return true }
     // A dropdown pill (script commands) steps through its options; typing
     // doesn't edit it.
     if (def.type === "dropdown") {
@@ -913,7 +915,10 @@ PanelWindow {
     if (Util.editsFilter(event, window.query)) { window.setQuery(Util.editedFilter(event, window.query)); return true }
     // Super+Backspace (Omarchy's delete to line start) arrives raw under the submap: clear the query.
     if (key === Qt.Key_Backspace && window.superOnly(event)) { window.setQuery(""); return true }
-    if (key === Qt.Key_Backspace && !window.query && !window.atRoot) { window.pop(); return true }
+    // Backspace on an empty query goes back, but only on a fresh press: a
+    // held Backspace (auto-repeat) that empties the query stops there instead
+    // of leaving the view.
+    if (key === Qt.Key_Backspace && !window.query && !window.atRoot) { if (!event.isAutoRepeat) window.pop(); return true }
     if (window.isTyping(event)) { window.setQuery(window.query + event.text); return true }
     return false
   }
