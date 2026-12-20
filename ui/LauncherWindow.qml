@@ -121,6 +121,11 @@ PanelWindow {
   property var stack: [{ kind: "root", title: "omacast", query: "" }]
   readonly property var view: window.stack[window.stack.length - 1]
   property string query: ""
+  // Ctrl+A selects the whole query (the field has no text cursor to select
+  // with): Backspace or Delete then clears it, typing or a paste replaces it,
+  // and any other key drops the selection. Any change to the query drops it.
+  property bool querySelected: false
+  onQueryChanged: window.querySelected = false
   property int selectedIndex: -1
   property var selectedRow: null
   property int searchSerial: 0
@@ -727,7 +732,9 @@ PanelWindow {
       window.argValues = values
     } else {
       if (window.view.kind === "alias") text = text.replace(/\s/g, "")
-      window.setQuery(window.query + text)
+      var replace = window.querySelected
+      window.querySelected = false
+      window.setQuery(replace ? text : window.query + text)
     }
   }
 
@@ -810,6 +817,17 @@ PanelWindow {
     var alt = (event.modifiers & Qt.AltModifier) !== 0
     var key = event.key
     var enter = key === Qt.Key_Return || key === Qt.Key_Enter
+
+    var queryFocused = window.argFocus < 0 && !window.actionPanelOpen && !window.dropdownOpen && !window.toastPanelOpen && !window.aboutOpen && !window.alert
+    if (ctrl && !shift && !alt && key === Qt.Key_A && queryFocused) { window.querySelected = !!window.query; return true }
+    if (window.querySelected) {
+      var modifierOnly = key === Qt.Key_Control || key === Qt.Key_Shift || key === Qt.Key_Alt || key === Qt.Key_Meta
+        || key === Qt.Key_Super_L || key === Qt.Key_Super_R || key === Qt.Key_AltGr
+      var pasting = (key === Qt.Key_V && (ctrl || window.superOnly(event))) || (key === Qt.Key_Insert && shift)
+      if (queryFocused && !modifierOnly && !alt && (key === Qt.Key_Backspace || key === Qt.Key_Delete)) { window.setQuery(""); return true }
+      if (queryFocused && window.isTyping(event)) { window.querySelected = false; window.setQuery(event.text); return true }
+      if (!modifierOnly && !(pasting && queryFocused)) window.querySelected = false
+    }
 
     if (window.alert) {
       if (key === Qt.Key_Escape) window.alert = null
@@ -1008,6 +1026,17 @@ PanelWindow {
       // Room left of the filter button; argument pills sit right after the
       // typed text (ref 04 §2.2 WidthSizer).
       readonly property real queryRoom: (filterButton.visible ? filterButton.x - window.px(12) : header.width - window.px(20)) - queryText.x
+
+      // Ctrl+A's selection, behind the query.
+      Rectangle {
+        visible: window.querySelected && !!window.query
+        x: queryText.x - window.px(3)
+        width: Math.min(queryText.contentWidth, queryText.width) + window.px(6)
+        height: queryText.font.pixelSize + window.px(8)
+        anchors.verticalCenter: parent.verticalCenter
+        radius: window.px(4)
+        color: Util.alpha(window.look.accent, 0.35)
+      }
 
       Text {
         id: queryText
