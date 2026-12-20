@@ -439,7 +439,7 @@ Item {
 
   // --------------------------------------------------------------- packages
 
-  function packageEntry(id) { return packageSource.byKey[String(id).replace(/^package:/, "")] || null }
+  function packageEntry(id) { return Packages.find(packageSource.store, id) }
 
   function packageAction(action, id) {
     var pkg = backend.packageEntry(id)
@@ -715,7 +715,7 @@ Item {
         else if (view && view.kind === "theme")
           sections = Themes.sections(themeSource.themes, themeSource.current, query)
         else if (view && view.kind === "package")
-          sections = Packages.sections(packageSource.packages, query, String(data && data.filter || Packages.DEFAULT_FILTER))
+          sections = Packages.sections(packageSource.store, query, String(data && data.filter || Packages.DEFAULT_FILTER))
         else if (view && view.kind === "clipboard") sections = ClipboardHistory.sections(backend.clipboardEntries(), query, String(data && data.filter || "all"), ctx.nowMs)
         else if (view && view.kind === "emoji") sections = Emoji.sections(backend.emoji.list, query, Object.assign(backend.emojiState(), { fleaHits: data.fleaHits || null }))
         else if (view && view.kind === "calculator-history") sections = RootSearch.historySections(calculatorStore.doc.history, query, ctx.nowMs, Calculator.filterHistory)
@@ -886,10 +886,10 @@ Item {
     })
 
     Rpc.register(backend.registry, "packages", {
-      getAll: function() { return packageSource.packages },
+      getAll: function() { return Packages.all(packageSource.store) },
       refresh: function() { packageSource.refresh(); return null },
-      getFilters: function() { return Packages.filterOptions(packageSource.repoList) },
-      getStatus: function() { return { count: packageSource.packages.length, aur: packageSource.aurAvailable, aurLoading: packageSource.aurLoading, loading: packageSource.loading } },
+      getFilters: function() { return Packages.filterOptions(packageSource.store.repos) },
+      getStatus: function() { return { count: packageSource.store.count, aur: packageSource.aurAvailable, aurLoading: packageSource.aurLoading, loading: packageSource.loading } },
       getDetail: function(data) {
         var pkg = backend.packageEntry(String(data && data.id || ""))
         if (!pkg) return null
@@ -962,6 +962,7 @@ Item {
 
   PackageSource {
     id: packageSource
+    cacheDir: backend.directoriesReady ? backend.paths.cache : ""
     onLoaded: backend.emit("packages.changed", null)
     onInfoLoaded: backend.emit("packages.detailChanged", null)
   }

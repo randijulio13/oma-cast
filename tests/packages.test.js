@@ -25,16 +25,11 @@ const AUR = [
   "aur bad;name 1"
 ].join("\n")
 
-function all() {
-  return Packages.merge(
-    Packages.parseSearch(SEARCH),
-    Packages.parseAurList(AUR),
-    Packages.parseInstalled("yay-bin 12.0-1\nmy-local-build 0.1-1\n"),
-    { pacman: true, "yay-bin": true }
-  )
+function store() {
+  return Packages.buildStore(SEARCH, AUR, Packages.parseInstalled("yay-bin 12.0-1\nmy-local-build 0.1-1\n"), { pacman: true, "yay-bin": true })
 }
 
-const names = list => list.map(p => p.repo + "/" + p.name)
+const keys = list => list.map(p => p.repo + "/" + p.name)
 
 test("parseSearch reads repo, name, version, description and installed state", () => {
   const pkgs = Packages.parseSearch(SEARCH)
@@ -47,18 +42,33 @@ test("parseSearch reads repo, name, version, description and installed state", (
   assert.strictEqual(pkgs[2].installed, false)
 })
 
-test("merge adds AUR and local packages and marks explicit installs", () => {
-  const pkgs = all()
-  assert.deepStrictEqual(Packages.repos(pkgs), ["core", "extra", "omarchy", "aur", "local"])
-  const yay = Packages.find(pkgs, "package:aur/yay-bin")
+test("buildStore keeps one sorted line per package, with AUR, local and explicit installs", () => {
+  const st = store()
+  assert.strictEqual(st.count, 9)
+  assert.deepStrictEqual(st.repos, ["core", "extra", "omarchy", "aur", "local"])
+  assert.strictEqual(st.text.charAt(0), "\n")
+  assert.strictEqual(st.text.length, st.lower.length)
+  assert.deepStrictEqual(Packages.all(st).map(p => p.name), [
+    "aether", "firefox", "firefox-developer-edition", "firefox-nightly", "my-local-build",
+    "pacman", "python-pacman-mirrors", "spotify-launcher", "yay-bin"
+  ])
+  const yay = Packages.find(st, "package:aur/yay-bin")
   assert.strictEqual(yay.installed, true)
   assert.strictEqual(yay.explicit, true)
-  assert.strictEqual(Packages.find(pkgs, "package:aur/spotify-launcher").version, "")
-  const local = Packages.find(pkgs, "package:local/my-local-build")
-  assert.strictEqual(local.installed, true)
-  assert.strictEqual(Packages.find(pkgs, "package:core/pacman").explicit, true)
-  assert.strictEqual(Packages.find(pkgs, "package:extra/firefox").explicit, false)
-  assert.ok(!pkgs.some(p => p.name === "bad;name"))
+  assert.strictEqual(yay.installedVersion, "12.0-1")
+  assert.strictEqual(Packages.find(st, "package:aur/spotify-launcher").version, "")
+  assert.strictEqual(Packages.find(st, "package:local/my-local-build").installed, true)
+  assert.strictEqual(Packages.find(st, "package:core/pacman").explicit, true)
+  assert.strictEqual(Packages.find(st, "package:extra/firefox").explicit, false)
+  assert.strictEqual(Packages.find(st, "package:core/firefox"), null)
+  assert.strictEqual(Packages.find(st, "package:aur/bad;name"), null)
+  assert.deepStrictEqual([st.counts["installed|all"], st.counts["explicit|all"], st.counts["available|aur"]], [4, 2, 2])
+})
+
+test("a sync repo sorts before the AUR for the same name, and tabs in descriptions are flattened", () => {
+  const st = Packages.buildStore("extra/foo 1-1\n    has\ta tab", "aur foo 2-1\naur foo-bar 1-1", {}, {})
+  assert.deepStrictEqual(keys(Packages.all(st)), ["extra/foo", "aur/foo", "aur/foo-bar"])
+  assert.strictEqual(Packages.find(st, "package:extra/foo").description, "has a tab")
 })
 
 test("the two filters combine and change independently", () => {
@@ -78,41 +88,54 @@ test("the two filters combine and change independently", () => {
 })
 
 test("matches ranks names first and filters by status and repo", () => {
-  const pkgs = all()
-  assert.deepStrictEqual(names(Packages.matches(pkgs, "firefox", "all|all")), ["extra/firefox", "aur/firefox-nightly", "extra/firefox-developer-edition"])
-  assert.deepStrictEqual(names(Packages.matches(pkgs, "firefox", "all|aur")), ["aur/firefox-nightly"])
-  assert.deepStrictEqual(names(Packages.matches(pkgs, "firefox", "available|all")), ["aur/firefox-nightly", "extra/firefox-developer-edition"])
-  assert.deepStrictEqual(names(Packages.matches(pkgs, "theme", "all|all")), ["omarchy/aether"])
-  assert.deepStrictEqual(names(Packages.matches(pkgs, "firefox web", "all|all")), ["extra/firefox", "extra/firefox-developer-edition"])
-  assert.deepStrictEqual(names(Packages.matches(pkgs, "", "explicit|all")), ["core/pacman", "aur/yay-bin"])
-  assert.deepStrictEqual(names(Packages.matches(pkgs, "", "installed|aur")), ["aur/yay-bin"])
+  const st = store()
+  assert.deepStrictEqual(keys(Packages.matches(st, "firefox", "all|all")), ["extra/firefox", "aur/firefox-nightly", "extra/firefox-developer-edition"])
+  assert.deepStrictEqual(keys(Packages.matches(st, "FireFox", "all|aur")), ["aur/firefox-nightly"])
+  assert.deepStrictEqual(keys(Packages.matches(st, "firefox", "available|all")), ["aur/firefox-nightly", "extra/firefox-developer-edition"])
+  assert.deepStrictEqual(keys(Packages.matches(st, "theme", "all|all")), ["omarchy/aether"])
+  assert.deepStrictEqual(keys(Packages.matches(st, "firefox web", "all|all")), ["extra/firefox", "extra/firefox-developer-edition"])
+  assert.deepStrictEqual(keys(Packages.matches(st, "", "explicit|all")), ["core/pacman", "aur/yay-bin"])
+  assert.deepStrictEqual(keys(Packages.matches(st, "", "installed|aur")), ["aur/yay-bin"])
+  // A word only in the version or flags columns is not a match.
+  assert.deepStrictEqual(Packages.matches(st, "12.0", "all|all"), [])
+})
+
+test("matchTop keeps the best rows and counts every hit", () => {
+  const text = Array.from({ length: 50 }, (_, i) => "extra/lib" + String(49 - i).padStart(2, "0") + " 1-1\n    x").join("\n")
+  const st = Packages.buildStore(text, "", {}, {})
+  const top = Packages.matchTop(st, "lib", "all|all", 3)
+  assert.strictEqual(top.total, 50)
+  assert.deepStrictEqual(top.rows.map(p => p.name), ["lib00", "lib01", "lib02"])
+  const empty = Packages.matchTop(st, "", "available|all", 2)
+  assert.strictEqual(empty.total, 50)
+  assert.deepStrictEqual(empty.rows.map(p => p.name), ["lib00", "lib01"])
 })
 
 test("sections: empty search lists installed, rows carry no description, results are capped", () => {
-  const pkgs = all()
-  const empty = Packages.sections(pkgs, "", "all|all")
+  const st = store()
+  const empty = Packages.sections(st, "", "all|all")
   assert.match(empty[0].title, /^Installed \(4\)$/)
   assert.deepStrictEqual(empty[0].rows.map(r => r.candidate.id), ["package:extra/firefox", "package:local/my-local-build", "package:core/pacman", "package:aur/yay-bin"])
   assert.ok(empty[0].rows.every(r => r.candidate.subtitle === ""))
-  assert.strictEqual(Packages.sections(pkgs, "", "available|omarchy")[0].rows[0].candidate.title, "aether")
-  const many = []
-  for (let i = 0; i < Packages.RESULT_LIMIT + 5; i++) many.push(Packages.parseSearch("extra/lib" + i + " 1-1\n    x")[0])
+  assert.strictEqual(Packages.sections(st, "", "available|omarchy")[0].rows[0].candidate.title, "aether")
+  const many = Packages.buildStore(Array.from({ length: Packages.RESULT_LIMIT + 5 }, (_, i) => "extra/lib" + i + " 1-1\n    x").join("\n"), "", {}, {})
   const capped = Packages.sections(many, "lib", "all|all")
   assert.strictEqual(capped[0].rows.length, Packages.RESULT_LIMIT)
   assert.match(capped[0].title, new RegExp("of " + (Packages.RESULT_LIMIT + 5) + " "))
-  assert.deepStrictEqual(Packages.sections(pkgs, "zzz-none", "all|all"), [])
+  assert.deepStrictEqual(Packages.sections(st, "zzz-none", "all|all"), [])
+  assert.deepStrictEqual(Packages.sections(Packages.emptyStore(), "x", "all|all"), [])
 })
 
 test("actions follow what is installed", () => {
-  const pkgs = all()
-  const ff = Packages.find(pkgs, "package:extra/firefox")
+  const st = store()
+  const ff = Packages.find(st, "package:extra/firefox")
   assert.deepStrictEqual(Packages.actionsFor(ff, null).map(a => a.title), ["Update Package", "Uninstall Package", "Copy Package Name"])
-  const dev = Packages.find(pkgs, "package:extra/firefox-developer-edition")
+  const dev = Packages.find(st, "package:extra/firefox-developer-edition")
   assert.deepStrictEqual(Packages.actionsFor(dev, { URL: "https://mozilla.org" }).map(a => a.id), ["open", "copy-name", "open-url"])
-  const local = Packages.find(pkgs, "package:local/my-local-build")
+  const local = Packages.find(st, "package:local/my-local-build")
   assert.deepStrictEqual(Packages.actionsFor(local, null).map(a => [a.id, a.shortcut]), [["remove", "↵"], ["copy-name", "Ctrl Shift C"]])
-  // An AUR row's version comes from yay -Si once it is loaded.
-  const nightly = Packages.find(pkgs, "package:aur/firefox-nightly")
+  // An AUR row's description and version come from yay -Si once loaded.
+  const nightly = Packages.find(st, "package:aur/firefox-nightly")
   assert.strictEqual(Packages.detail(nightly, { Version: "150.0a1-1", Description: "Nightly" }).text.split("\n")[0], "Nightly")
 })
 
@@ -133,19 +156,6 @@ test("parseInfo joins continuation lines", () => {
   assert.ok(d.info.some(r => r.label === "Download size" && r.value === "80.00 MiB"))
 })
 
-test("command only takes checked package names", () => {
-  const pkgs = all()
-  assert.strictEqual(Packages.command("open", Packages.find(pkgs, "package:extra/firefox")), "sudo pacman -S --noconfirm extra/firefox")
-  assert.strictEqual(Packages.command("open", Packages.find(pkgs, "package:aur/spotify-launcher")), "yay -S --noconfirm aur/spotify-launcher")
-  assert.strictEqual(Packages.command("remove", Packages.find(pkgs, "package:aur/yay-bin")), "sudo pacman -Rns yay-bin")
-  assert.strictEqual(Packages.command("remove", Packages.find(pkgs, "package:aur/spotify-launcher")), "")
-  assert.strictEqual(Packages.command("open", Packages.find(pkgs, "package:local/my-local-build")), "")
-  assert.strictEqual(Packages.command("open", { repo: "extra", name: "x; rm -rf ~" }), "")
-  assert.strictEqual(Packages.command("open", { repo: "extra", name: "-flag" }), "")
-  assert.strictEqual(Packages.command("open", { repo: "a b", name: "x" }), "")
-  assert.strictEqual(Packages.command("open", null), "")
-})
-
 test("parseInfo reads yay -Si: hyphenated labels and wrapped dependencies", () => {
   const info = Packages.parseInfo([
     "Repository                    : aur",
@@ -160,20 +170,53 @@ test("parseInfo reads yay -Si: hyphenated labels and wrapped dependencies", () =
   assert.match(d.text, /Depends on:\nglibc, java-runtime, libxi, freetype2/)
 })
 
-test("merge resets reused AUR objects", () => {
-  const aur = Packages.parseAurList("aur foo 1-1\naur bar 1-1")
-  Packages.merge([], aur, { foo: "1-1" }, { foo: true })
-  assert.strictEqual(aur[0].installed, true)
-  assert.strictEqual(aur[0].explicit, true)
-  Packages.merge([], aur, {}, {})
-  assert.strictEqual(aur[0].installed, false)
-  assert.strictEqual(aur[0].explicit, false)
+test("command only takes checked package names", () => {
+  const st = store()
+  assert.strictEqual(Packages.command("open", Packages.find(st, "package:extra/firefox")), "sudo pacman -S --noconfirm extra/firefox")
+  assert.strictEqual(Packages.command("open", Packages.find(st, "package:aur/spotify-launcher")), "yay -S --noconfirm aur/spotify-launcher")
+  assert.strictEqual(Packages.command("remove", Packages.find(st, "package:aur/yay-bin")), "sudo pacman -Rns yay-bin")
+  assert.strictEqual(Packages.command("remove", Packages.find(st, "package:aur/spotify-launcher")), "")
+  assert.strictEqual(Packages.command("open", Packages.find(st, "package:local/my-local-build")), "")
+  assert.strictEqual(Packages.command("open", { repo: "extra", name: "x; rm -rf ~" }), "")
+  assert.strictEqual(Packages.command("open", { repo: "extra", name: "-flag" }), "")
+  assert.strictEqual(Packages.command("open", { repo: "a b", name: "x" }), "")
+  assert.strictEqual(Packages.command("open", null), "")
 })
 
-test("matchTop keeps the best rows and counts every hit", () => {
-  const pkgs = Packages.parseSearch(Array.from({ length: 50 }, (_, i) => "extra/lib" + String(49 - i).padStart(2, "0") + " 1-1\n    x").join("\n"))
-  const top = Packages.matchTop(pkgs, "lib", "all|all", 3)
-  assert.strictEqual(top.total, 50)
-  assert.deepStrictEqual(top.rows.map(p => p.name), ["lib00", "lib01", "lib02"])
-  assert.deepStrictEqual(Packages.matches(pkgs, "lib", "all|all").slice(0, 3).map(p => p.name), ["lib00", "lib01", "lib02"])
+test("package-store.sh builds exactly what buildStore builds", { skip: !require("node:child_process").spawnSync("gawk", ["--version"]).stdout }, () => {
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omacast-pkg-"))
+  try {
+    const qm = "yay-bin 12.0-1\nmy-local-build 0.1-1\n"
+    fs.writeFileSync(path.join(dir, "ss"), SEARCH + "\nextra/tabbed 1-1\n    has\ta tab\n")
+    fs.writeFileSync(path.join(dir, "qe"), "pacman\nyay-bin\n")
+    fs.writeFileSync(path.join(dir, "qm"), qm)
+    fs.writeFileSync(path.join(dir, "aur"), AUR + "\n")
+    const run = require("node:child_process").spawnSync("bash", [path.join(__dirname, "..", "services", "package-store.sh")], {
+      env: Object.assign({}, process.env, { OMACAST_PKG_FIXTURES: dir }), encoding: "utf8"
+    })
+    assert.strictEqual(run.status, 0, run.stderr)
+    const fromScript = Packages.parseStore(run.stdout)
+    const fromJs = Packages.buildStore(SEARCH + "\nextra/tabbed 1-1\n    has\ta tab\n", AUR, Packages.parseInstalled(qm), { pacman: true, "yay-bin": true })
+    assert.strictEqual(fromScript.text, fromJs.text)
+    assert.strictEqual(fromScript.lower, fromJs.lower)
+    assert.deepStrictEqual(fromScript.repos, fromJs.repos)
+    assert.deepStrictEqual(fromScript.counts, fromJs.counts)
+    assert.strictEqual(fromScript.count, fromJs.count)
+    // An empty qe/qm file must not shift the other inputs.
+    fs.writeFileSync(path.join(dir, "qe"), "")
+    fs.writeFileSync(path.join(dir, "qm"), "")
+    const empty = Packages.parseStore(require("node:child_process").spawnSync("bash", [path.join(__dirname, "..", "services", "package-store.sh")], {
+      env: Object.assign({}, process.env, { OMACAST_PKG_FIXTURES: dir }), encoding: "utf8"
+    }).stdout)
+    assert.strictEqual(empty.text, Packages.buildStore(SEARCH + "\nextra/tabbed 1-1\n    has\ta tab\n", AUR, {}, {}).text)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("parseStore rejects malformed output", () => {
+  assert.strictEqual(Packages.parseStore("").count, 0)
+  assert.strictEqual(Packages.parseStore("repos x\n\u0003\n\nabc\n").count, 0)
+  assert.strictEqual(Packages.parseStore("count all|all 1\n\u0003\n\na\tb\n\u0003\n\nab\tb\n").count, 0)
 })

@@ -18,8 +18,8 @@
 // checked against NAME_PATTERN (CLAUDE.md rule 6).
 
 var NAME_PATTERN = /^[A-Za-z0-9@_+][A-Za-z0-9@._+-]*$/
-var RESULT_LIMIT = 100
-var INSTALLED_LIMIT = 100
+var RESULT_LIMIT = 20
+var INSTALLED_LIMIT = 20
 
 // Two independent filters in one dropdown, kept as "status|repo".
 var DEFAULT_FILTER = "all|all"
@@ -92,54 +92,6 @@ function parseInfo(text) {
   return info
 }
 
-// Marks installed AUR packages and explicit installs, and keeps installed
-// packages found in no list (local builds, or AUR not loaded) as "local"
-// rows, so every installed package can be found and removed.
-function merge(repoPkgs, aurPkgs, foreign, explicit) {
-  var out = repoPkgs.slice(), seen = {}
-  var aurNames = {}
-  for (var a = 0; a < (aurPkgs || []).length; a++) aurNames[aurPkgs[a].name] = true
-  // The AUR objects are reused between merges (copying ~130k of them stalls
-  // the shell), so their installed state is set fresh here every time.
-  for (var i = 0; i < (aurPkgs || []).length; i++) {
-    var p = aurPkgs[i]
-    var has = !!foreign && Object.prototype.hasOwnProperty.call(foreign, p.name)
-    p.installed = has
-    p.installedVersion = has ? foreign[p.name] : ""
-    p.explicit = false
-    out.push(p)
-  }
-  Object.keys(foreign || {}).forEach(function(name) {
-    if (aurNames[name]) return
-    var local = pkg("local", name, foreign[name], "")
-    local.installed = true
-    local.installedVersion = foreign[name]
-    out.push(local)
-  })
-  for (var k = 0; k < out.length; k++) {
-    if (seen[out[k].name]) continue
-    seen[out[k].name] = true
-    if (out[k].installed && explicit && explicit[out[k].name]) out[k].explicit = true
-  }
-  return out
-}
-
-// Sync repos before the AUR, the AUR before local builds.
-function sourceOrder(repo) { return repo === "aur" ? 1 : repo === "local" ? 2 : 0 }
-
-// Repos in the order pacman.conf lists them (pacman -Ss keeps it), then AUR.
-function repos(packages) {
-  var out = [], seen = {}
-  for (var i = 0; i < (packages || []).length; i++) {
-    var r = packages[i].repo
-    if (!seen[r]) { seen[r] = true; out.push(r) }
-  }
-  // Index as the tie-break: QML's sort isn't stable.
-  return out.map(function(r, i) { return { r: r, i: i } }).sort(function(a, b) {
-    return sourceOrder(a.r) - sourceOrder(b.r) || a.i - b.i
-  }).map(function(x) { return x.r })
-}
-
 function parseFilter(filter) {
   var parts = String(filter || DEFAULT_FILTER).split("|")
   return { status: parts[0] || "all", repo: parts[1] || "all" }
@@ -176,67 +128,181 @@ function filterLabel(filter) {
   return parts.length ? parts.join(" · ") : "All Packages"
 }
 
-function rank(p, needle) {
-  var name = p.lname
-  var at = name.indexOf(needle)
-  if (at === 0) return name.length === needle.length ? 0 : 1
-  if (at > 0) {
-    var c = name.charAt(at - 1)
-    return c === "-" || c === "_" || c === "." ? 2 : 3
+// ------------------------------------------------------------------ store
+//
+// The packages live in one string, not ~150k objects: the shell's garbage
+// collector walks every live object on each run, so keeping the list as
+// objects made every other search in the shell (the root search included)
+// stall for hundreds of milliseconds once Packages had been opened. One line
+// per package, sorted by name (then sync repos before the AUR), with "\n"
+// before the first line and after every line:
+//   name \t repo \t version \t flags \t installedVersion \t description
+// flags: "i" installed, "e" explicitly installed, "-" neither. `lower` is the
+// same text with ASCII letters lowered, so offsets line up between the two.
+// Matching walks `lower` with indexOf; objects are made only for the rows
+// shown.
+
+function asciiLower(s) { return s.replace(/[A-Z]+/g, function(m) { return m.toLowerCase() }) }
+function clean(s) { return String(s || "").replace(/[\t\n\r]+/g, " ") }
+
+// Sync repos before the AUR, the AUR before local builds.
+function sourceOrder(repo) { return repo === "aur" ? 1 : repo === "local" ? 2 : 0 }
+
+function emptyStore() { return { text: "\n", lower: "\n", count: 0, repos: [], counts: {} } }
+
+// repoText: `pacman -Ss`; aurText: `yay -Sl aur` (may be ""); foreign:
+// `pacman -Qm` parsed; explicit: { name: true } from `pacman -Qqe`. Installed
+// packages found in neither list (local builds, or the AUR not loaded) become
+// "local" rows, so every installed package can be found and removed.
+function buildStore(repoText, aurText, foreign, explicit) {
+  foreign = foreign || {}
+  explicit = explicit || {}
+  var keyed = [], counts = {}, repoSeen = {}, repoOrder = [], aurNames = {}
+  var n = 0
+  function add(name, repo, version, installed, installedVersion, description) {
+    var isExplicit = installed && !!explicit[name]
+    var flags = (installed ? "i" : "") + (isExplicit ? "e" : "") || "-"
+    if (!repoSeen[repo]) { repoSeen[repo] = true; repoOrder.push(repo) }
+    // A sort key in front of the line lets the native sort do the work:
+    // name, then source, then list order. \u0001 sorts below every name
+    // character, so "abc" comes before "abc-def".
+    keyed.push(name.toLowerCase() + "\u0001" + sourceOrder(repo) + "\u0001" + ("000000" + n++).slice(-7) + "\u0002"
+      + name + "\t" + repo + "\t" + (version || "") + "\t" + flags + "\t" + (installedVersion || "") + "\t" + clean(description))
+    var statuses = ["all", installed ? "installed" : "available"]
+    if (isExplicit) statuses.push("explicit")
+    for (var s = 0; s < statuses.length; s++) {
+      counts[statuses[s] + "|all"] = (counts[statuses[s] + "|all"] || 0) + 1
+      counts[statuses[s] + "|" + repo] = (counts[statuses[s] + "|" + repo] || 0) + 1
+    }
   }
-  if (p.ldesc && p.ldesc.indexOf(needle) >= 0) return 4
-  return -1
+  parseSearch(repoText).forEach(function(p) { add(p.name, p.repo, p.version, p.installed, p.installedVersion, p.description) })
+  String(aurText || "").split("\n").forEach(function(line) {
+    var cols = line.trim().split(/\s+/)
+    if (cols.length < 2 || cols[0] !== "aur" || !NAME_PATTERN.test(cols[1]) || aurNames[cols[1]]) return
+    aurNames[cols[1]] = true
+    var has = Object.prototype.hasOwnProperty.call(foreign, cols[1])
+    add(cols[1], "aur", cols[2] && cols[2] !== "unknown-version" ? cols[2] : "", has, has ? foreign[cols[1]] : "", "")
+  })
+  Object.keys(foreign).forEach(function(name) {
+    if (!aurNames[name] && NAME_PATTERN.test(name)) add(name, "local", foreign[name], true, foreign[name], "")
+  })
+  keyed.sort()
+  var lines = keyed.map(function(k) { return k.slice(k.indexOf("\u0002") + 1) })
+  var text = "\n" + lines.join("\n") + (lines.length ? "\n" : "")
+  var repos = repoOrder.slice().sort(function(a, b) { return sourceOrder(a) - sourceOrder(b) || repoOrder.indexOf(a) - repoOrder.indexOf(b) })
+  return { text: text, lower: asciiLower(text), count: lines.length, repos: repos, counts: counts }
 }
 
-function statusMatches(p, status) {
-  if (status === "installed") return p.installed
-  if (status === "explicit") return p.explicit
-  if (status === "available") return !p.installed
+// The output of services/package-store.sh, which builds the same store as
+// buildStore in a separate process (buildStore's sort and joins froze the
+// shell for seconds). Only indexOf and substring here: no per-package work.
+function parseStore(output) {
+  var out = String(output || "")
+  var a = out.indexOf("\u0003\n")
+  var b = a < 0 ? -1 : out.indexOf("\u0003\n", a + 2)
+  if (a < 0 || b < 0) return emptyStore()
+  var store = { text: out.substring(a + 2, b), lower: out.substring(b + 2), count: 0, repos: [], counts: {} }
+  if (store.text.length !== store.lower.length || store.text.charAt(0) !== "\n") return emptyStore()
+  out.substring(0, a).split("\n").forEach(function(line) {
+    var cols = line.split(" ")
+    if (cols[0] === "repos") store.repos = cols.slice(1).filter(function(r) { return r })
+    else if (cols[0] === "count" && cols.length === 3) store.counts[cols[1]] = Number(cols[2]) || 0
+  })
+  store.count = store.counts["all|all"] || 0
+  return store
+}
+
+function lineToPackage(line) {
+  var f = line.split("\t")
+  var p = pkg(f[1] || "", f[0] || "", f[2] || "", f[5] || "")
+  p.installed = (f[3] || "").indexOf("i") >= 0
+  p.explicit = (f[3] || "").indexOf("e") >= 0
+  p.installedVersion = f[4] || ""
+  return p
+}
+
+function find(store, id) {
+  var key = String(id || "").replace(/^package:/, "")
+  var slash = key.indexOf("/")
+  if (!store || slash < 0) return null
+  var at = store.text.indexOf("\n" + key.slice(slash + 1) + "\t" + key.slice(0, slash) + "\t")
+  if (at < 0) return null
+  return lineToPackage(store.text.substring(at + 1, store.text.indexOf("\n", at + 1)))
+}
+
+// Every package in the store, as objects: for tests and getAll, not for
+// anything that runs while typing.
+function all(store) {
+  var t = store ? store.text : "\n"
+  return t.length > 1 ? t.slice(1, -1).split("\n").map(lineToPackage) : []
+}
+
+function statusMatches(flags, status) {
+  if (status === "installed") return flags.indexOf("i") >= 0
+  if (status === "explicit") return flags.indexOf("e") >= 0
+  if (status === "available") return flags.indexOf("i") < 0
   return true
 }
 
-// Best `limit` matches plus the total count. The list can hold ~150k
-// packages and this runs on the shell's UI thread for every keystroke, so it
-// keeps a small sorted window instead of sorting every hit: a one-letter
-// query matches tens of thousands of names.
-function matchTop(packages, query, filter, limit) {
-  var f = parseFilter(filter)
-  var needle = String(query || "").trim().toLowerCase()
-  var words = needle.split(/\s+/).filter(function(w) { return w })
-  var max = limit > 0 ? limit : Infinity
-  var top = [], total = 0
-  var anyRepo = f.repo === "all", anyStatus = f.status === "all"
-  var list = packages || []
+function rank(lname, ldesc, needle) {
+  var at = lname.indexOf(needle)
+  if (at === 0) return lname.length === needle.length ? 0 : 1
+  if (at > 0) {
+    var c = lname.charAt(at - 1)
+    return c === "-" || c === "_" || c === "." ? 2 : 3
+  }
+  if (ldesc && ldesc.indexOf(needle) >= 0) return 4
+  return -1
+}
 
-  // With no query the list is alphabetical; with one, best match first. Same
-  // name and score: a sync repo beats the AUR; then list order (pacman.conf).
-  function before(a, b) {
-    if (words.length) {
-      if (a.score !== b.score) return a.score < b.score
-      if (a.pkg.name.length !== b.pkg.name.length) return a.pkg.name.length < b.pkg.name.length
-    }
-    if (a.pkg.lname !== b.pkg.lname) return a.pkg.lname < b.pkg.lname
-    var so = sourceOrder(a.pkg.repo) - sourceOrder(b.pkg.repo)
-    if (so) return so < 0
-    return a.i < b.i
+// Best `limit` matches (0: all of them) plus the total count. With no query
+// the list is alphabetical; with one, best match first, then the shorter
+// name, then store order (name, sync repos before the AUR).
+function matchTop(store, query, filter, limit) {
+  store = store || emptyStore()
+  var f = parseFilter(filter)
+  var words = String(query || "").trim().toLowerCase().split(/\s+/).filter(function(w) { return w })
+  var max = limit > 0 ? limit : Infinity
+  var text = store.text, lower = store.lower
+  var top = [], total = 0
+
+  function wanted(repo, flags) {
+    return (f.repo === "all" || repo === f.repo) && statusMatches(flags, f.status)
   }
 
-  for (var i = 0; i < list.length; i++) {
-    var p = list[i]
-    if (!anyRepo && p.repo !== f.repo) continue
-    if (!anyStatus && !statusMatches(p, f.status)) continue
+  if (!words.length) {
+    total = store.counts[f.status + "|" + f.repo] || 0
+    for (var pos = 1; pos < text.length && top.length < max;) {
+      var end = text.indexOf("\n", pos)
+      var line = text.substring(pos, end)
+      var t1 = line.indexOf("\t"), t2 = line.indexOf("\t", t1 + 1), t3 = line.indexOf("\t", t2 + 1), t4 = line.indexOf("\t", t3 + 1)
+      if (wanted(line.substring(t1 + 1, t2), line.substring(t3 + 1, t4))) top.push(lineToPackage(line))
+      pos = end + 1
+    }
+    return { rows: top, total: total }
+  }
+
+  // Walk the hits of the longest word: it has the fewest.
+  var probe = words.slice().sort(function(a, b) { return b.length - a.length })[0]
+  function before(a, b) { return a.score !== b.score ? a.score < b.score : a.len !== b.len ? a.len < b.len : a.start < b.start }
+  var from = 0
+  for (;;) {
+    var hitAt = lower.indexOf(probe, from)
+    if (hitAt < 0) break
+    var start = lower.lastIndexOf("\n", hitAt) + 1
+    var stop = lower.indexOf("\n", hitAt)
+    from = stop + 1
+    var cols = lower.substring(start, stop).split("\t")
+    if (!wanted(cols[1], cols[3])) continue
     var score = 0
-    // Every word has to match; the ranks add up, so "python req" puts
-    // python-requests above python-treq.
     for (var w = 0; score >= 0 && w < words.length; w++) {
-      var r = rank(p, words[w])
+      var r = rank(cols[0], cols[5], words[w])
       score = r < 0 ? -1 : score + r
     }
     if (score < 0) continue
     total++
-    var hit = { pkg: p, score: score, i: i }
+    var hit = { score: score, len: cols[0].length, start: start, stop: stop }
     if (top.length >= max && !before(hit, top[top.length - 1])) continue
-    // Binary insert into the sorted window, then trim it.
     var lo = 0, hi = top.length
     while (lo < hi) {
       var mid = (lo + hi) >> 1
@@ -246,12 +312,10 @@ function matchTop(packages, query, filter, limit) {
     top.splice(lo, 0, hit)
     if (top.length > max) top.pop()
   }
-  return { rows: top.map(function(h) { return h.pkg }), total: total }
+  return { rows: top.map(function(h) { return lineToPackage(text.substring(h.start, h.stop)) }), total: total }
 }
 
-function matches(packages, query, filter) {
-  return matchTop(packages, query, filter, 0).rows
-}
+function matches(store, query, filter) { return matchTop(store, query, filter, 0).rows }
 
 function candidate(p) {
   return {
@@ -266,37 +330,19 @@ function candidate(p) {
   }
 }
 
-function sections(packages, query, filter) {
+function sections(store, query, filter) {
   var f = parseFilter(filter)
   var needle = String(query || "").trim()
   // An empty search with no status picked lists what is installed: something
   // useful to scroll, and far fewer rows than every package there is.
   var effective = !needle && f.status === "all" ? "installed|" + f.repo : f.status + "|" + f.repo
   var limit = needle ? RESULT_LIMIT : INSTALLED_LIMIT
-  var found = matchTop(packages, needle, effective, limit)
+  var found = matchTop(store, needle, effective, limit)
   var rows = found.rows.map(function(p) { return { candidate: candidate(p) } })
   if (!rows.length) return []
   var count = found.total > limit ? "first " + limit + " of " + found.total : String(found.total)
   var title = needle ? (found.total === 1 ? "1 package" : count + " packages") : filterLabel(effective) + " (" + count + ")"
   return [{ id: "packages", title: title, rows: rows }]
-}
-
-function index(packages) {
-  var out = {}
-  for (var i = 0; i < (packages || []).length; i++) {
-    var p = packages[i]
-    out[p.repo + "/" + p.name] = p
-  }
-  return out
-}
-
-function find(packages, id) {
-  var key = String(id || "").replace(/^package:/, "")
-  for (var i = 0; i < (packages || []).length; i++) {
-    var p = packages[i]
-    if (p.repo + "/" + p.name === key) return p
-  }
-  return null
 }
 
 function latestVersion(p, info) { return p.version || (info && info["Version"]) || "" }
@@ -371,9 +417,9 @@ if (typeof module !== "undefined") {
   module.exports = {
     NAME_PATTERN: NAME_PATTERN, RESULT_LIMIT: RESULT_LIMIT, INSTALLED_LIMIT: INSTALLED_LIMIT,
     DEFAULT_FILTER: DEFAULT_FILTER, STATUSES: STATUSES,
-    parseSearch: parseSearch, parseAurList: parseAurList, parseInfo: parseInfo, parseInstalled: parseInstalled, merge: merge,
-    repos: repos, parseFilter: parseFilter, filterOptions: filterOptions, applyFilterOption: applyFilterOption,
+    parseSearch: parseSearch, parseAurList: parseAurList, parseInfo: parseInfo, parseInstalled: parseInstalled,
+    buildStore: buildStore, parseStore: parseStore, emptyStore: emptyStore, all: all, parseFilter: parseFilter, filterOptions: filterOptions, applyFilterOption: applyFilterOption,
     isActiveOption: isActiveOption, filterLabel: filterLabel,
-    matches: matches, matchTop: matchTop, sections: sections, index: index, find: find, detail: detail, actionsFor: actionsFor, command: command
+    matches: matches, matchTop: matchTop, sections: sections, find: find, detail: detail, actionsFor: actionsFor, command: command
   }
 }

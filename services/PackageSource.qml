@@ -3,72 +3,52 @@ import Quickshell
 import Quickshell.Io
 import "../core/Packages.js" as Packages
 
-// Packages: the sync repos (`pacman -Ss`, ~170 ms for ~16k packages) plus the
-// installed state (`pacman -Qqe`, `pacman -Qm`). Opening the view only checks
-// pacman's database times and reloads when they changed (an install, a
-// removal, a -Sy), because parsing and merging ~150k rows stalls the shell's
-// UI thread. The AUR name list (`yay -Sl aur`, ~2.5 s for ~130k names) loads
-// in the background and is kept for aurTtlMs. Details
-// (`pacman -Si` / `yay -Si`) are fetched for the selected row only and kept
-// until the next reload. Every command line here is constant apart from a
-// package name taken from those lists.
+// Packages: every sync package plus the installed state and the AUR names,
+// as one Packages store (see Packages.js: ~150k live objects slowed every
+// search in the shell). services/package-store.sh builds it in its own
+// process (~1 s): parsing and sorting that many rows in the shell's JS engine
+// froze the shell for seconds. Here the output is only cut into strings.
+//
+// Opening the view checks pacman's database times (one stat) and rebuilds
+// only when they changed: an install, a removal, a -Sy. The AUR name list
+// (`yay -Sl aur`, ~2.5 s) is cached in <cache>/aur-names.txt and refreshed in
+// the background when it is over 12 hours old. Details (`pacman -Si` /
+// `yay -Si`) are fetched for the selected row only and kept until the next
+// rebuild. Every command line here is constant apart from a package name
+// taken from the store; no user text reaches a process.
 Item {
   id: source
 
-  readonly property int aurTtlMs: 12 * 60 * 60 * 1000
+  property string cacheDir: ""
+  readonly property string aurList: source.cacheDir ? source.cacheDir + "/aur-names.txt" : ""
 
-  property var packages: []
-  // "repo/name" → package, so the selected row's lookup isn't a scan.
-  property var byKey: ({})
-  property var repoList: []
+  property var store: Packages.emptyStore()
   property var info: ({})
   property bool aurAvailable: false
-  readonly property bool loading: repoProc.running || explicitProc.running || foreignProc.running
+  readonly property bool loading: buildProc.running || stampProc.running
   readonly property bool aurLoading: aurProc.running
   signal loaded()
   signal infoLoaded(string key)
 
-  property var repoPkgs: []
-  property var aurPkgs: []
-  property real aurLoadedAt: 0
-  property var explicit: ({})
-  property var foreign: ({})
-  property int pending: 0
-
   property string stamp: ""
+  property bool rebuildQueued: false
 
-  // Cheap: one stat. The lists reload only when pacman's databases changed.
+  // Cheap: one stat, plus the AUR list refresh when it is stale.
   function refresh() {
+    if (!source.cacheDir) return
     if (!stampProc.running) stampProc.running = true
-    if (!aurProc.running && Date.now() - source.aurLoadedAt > source.aurTtlMs) aurProc.running = true
-  }
-
-  function reload() {
-    if (source.loading) return
-    source.pending = 3
-    repoProc.running = true
-    explicitProc.running = true
-    foreignProc.running = true
-  }
-
-  function partDone() {
-    source.pending = Math.max(0, source.pending - 1)
-    if (source.pending === 0) source.rebuild()
+    if (!aurProc.running) aurProc.running = true
   }
 
   function rebuild() {
-    var merged = Packages.merge(source.repoPkgs, source.aurPkgs, source.foreign, source.explicit)
-    source.byKey = Packages.index(merged)
-    source.packages = merged
-    source.repoList = Packages.repos(source.packages)
-    source.info = ({})
-    source.loaded()
+    if (buildProc.running) { source.rebuildQueued = true; return }
+    buildProc.running = true
   }
 
   property var queue: []
   property string fetching: ""
 
-  // A package from the lists, never typed text. Called from the detail
+  // A package from the store, never typed text. Called from the detail
   // pane's binding, so the state change waits for the binding to finish
   // (changing what it reads while it runs is a binding loop).
   function fetchInfo(pkg) {
@@ -101,61 +81,44 @@ Item {
 
   Process {
     id: stampProc
-    command: ["bash", "-c", "stat -c %Y /var/lib/pacman/local /var/lib/pacman/sync/*.db 2>/dev/null | tr '\\n' ' '"]
+    environment: ({ OMACAST_AUR_LIST: source.aurList })
+    command: ["bash", "-c", "stat -c %Y /var/lib/pacman/local /var/lib/pacman/sync/*.db \"$OMACAST_AUR_LIST\" 2>/dev/null | tr '\\n' ' '"]
     stdout: StdioCollector {
       onStreamFinished: {
         var next = text.trim()
-        if (next && next === source.stamp && source.packages.length) return
+        if (next && next === source.stamp && source.store.count) return
         source.stamp = next
-        source.reload()
+        source.rebuild()
       }
     }
   }
 
   Process {
-    id: repoProc
-    command: ["pacman", "-Ss"]
-    environment: ({ LC_ALL: "C" })
-    stdout: StdioCollector {
-      onStreamFinished: { source.repoPkgs = Packages.parseSearch(text); source.partDone() }
-    }
-  }
-
-  Process {
-    id: explicitProc
-    command: ["pacman", "-Qqe"]
-    environment: ({ LC_ALL: "C" })
+    id: buildProc
+    command: ["bash", decodeURIComponent(Qt.resolvedUrl("package-store.sh").toString().replace(/^file:\/\//, ""))]
+    environment: ({ OMACAST_AUR_LIST: source.aurList })
     stdout: StdioCollector {
       onStreamFinished: {
-        var names = {}
-        text.split("\n").forEach(function(n) { if (n) names[n] = true })
-        source.explicit = names
-        source.partDone()
+        var next = Packages.parseStore(text)
+        if (next.count) {
+          source.store = next
+          source.aurAvailable = next.repos.indexOf("aur") >= 0
+          source.info = ({})
+          source.loaded()
+        }
+        if (source.rebuildQueued) { source.rebuildQueued = false; Qt.callLater(source.rebuild) }
       }
     }
   }
 
-  Process {
-    id: foreignProc
-    command: ["pacman", "-Qm"]
-    environment: ({ LC_ALL: "C" })
-    stdout: StdioCollector {
-      onStreamFinished: { source.foreign = Packages.parseInstalled(text); source.partDone() }
-    }
-  }
-
-  // No yay, no AUR: the filter then only offers the sync repos.
+  // Refreshes the cached AUR list when it is missing or over 12 hours old,
+  // and prints "updated" when it did. No yay: nothing, and no AUR.
   Process {
     id: aurProc
-    command: ["bash", "-c", "command -v yay >/dev/null || exit 127; exec yay -Sl aur"]
-    environment: ({ LC_ALL: "C" })
+    environment: ({ OMACAST_AUR_LIST: source.aurList })
+    command: ["bash", "-c", "f=$OMACAST_AUR_LIST; command -v yay >/dev/null || exit 0; [[ -s $f && -n $(find \"$f\" -mmin -720 2>/dev/null) ]] && exit 0; umask 077; LC_ALL=C yay -Sl aur >\"$f.tmp\" 2>/dev/null && [[ -s $f.tmp ]] && mv \"$f.tmp\" \"$f\" && echo updated; rm -f \"$f.tmp\""]
     stdout: StdioCollector {
-      onStreamFinished: {
-        var list = Packages.parseAurList(text)
-        source.aurAvailable = list.length > 0
-        if (list.length) { source.aurPkgs = list; source.aurLoadedAt = Date.now() }
-        if (!source.loading && source.pending === 0) source.rebuild()
-      }
+      onStreamFinished: if (text.indexOf("updated") >= 0) source.rebuild()
     }
   }
 
