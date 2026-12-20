@@ -10,6 +10,7 @@ import "../core/RootSearch.js" as RootSearch
 import "../core/Rows.js" as Rows
 import "../core/Emoji.js" as Emoji
 import "../core/ClipboardHistory.js" as ClipboardHistory
+import "../core/Packages.js" as Packages
 import "../core/ScriptCommands.js" as ScriptCommands
 
 // Omarchy 4.0.x dropped qs.Ui.OverlayWindow; this is the same full-screen
@@ -138,12 +139,15 @@ PanelWindow {
   // Clipboard History's type dropdown (ref 04 App. A: All/Text/Images/…).
   property string clipboardFilter: "all"
   readonly property bool clipboardView: window.view.kind === "clipboard"
+  // Install Package's dropdown: All / Installed / Not Installed.
+  property string packageFilter: "all"
+  readonly property bool packageView: window.view.kind === "package"
   // List on the left, DetailPane on the right.
-  readonly property bool splitView: window.clipboardView || window.view.kind === "theme"
+  readonly property bool splitView: window.clipboardView || window.packageView || window.view.kind === "theme"
   // The dropdown: Clipboard History's types, or the root's (config rootFilter).
-  readonly property bool hasFilter: window.clipboardView || (window.atRoot && window.backend.config.rootFilter)
-  readonly property var filterOptions: window.clipboardView ? ClipboardHistory.FILTERS : RootSearch.FILTERS
-  readonly property string activeFilter: window.clipboardView ? window.clipboardFilter : window.atRoot ? window.rootFilter : "all"
+  readonly property bool hasFilter: window.clipboardView || window.packageView || (window.atRoot && window.backend.config.rootFilter)
+  readonly property var filterOptions: window.clipboardView ? ClipboardHistory.FILTERS : window.packageView ? Packages.FILTERS : RootSearch.FILTERS
+  readonly property string activeFilter: window.clipboardView ? window.clipboardFilter : window.packageView ? window.packageFilter : window.atRoot ? window.rootFilter : "all"
   property bool dropdownOpen: false
   property bool toastPanelOpen: false
   property bool aboutOpen: false
@@ -171,6 +175,7 @@ PanelWindow {
     : window.view.kind === "calculator-history" ? "Search calculations…"
     : window.clipboardView ? "Type to filter entries…"
     : window.view.kind === "theme" ? "Search themes…"
+    : window.packageView ? "Search packages…"
     : window.grid ? "Search Emoji & Symbols…"
     : "Search for apps and commands…"
 
@@ -192,7 +197,7 @@ PanelWindow {
   readonly property var clipboardDetail: {
     window.clipboardRevision
     if (!window.splitView || !window.selectedRow) return null
-    var r = window.backend.callSync(window.clipboardView ? "clipboard.getDetail" : "themes.getDetail", { id: window.selectedRow.itemId })
+    var r = window.backend.callSync(window.clipboardView ? "clipboard.getDetail" : window.packageView ? "packages.getDetail" : "themes.getDetail", { id: window.selectedRow.itemId })
     return r.ok ? r.data : null
   }
 
@@ -306,6 +311,7 @@ PanelWindow {
     window.query = ""
     window.rootFilter = "all"
     window.clipboardFilter = "all"
+    window.packageFilter = "all"
     window.rebuild(true)
   }
 
@@ -315,6 +321,7 @@ PanelWindow {
     saved[saved.length - 1] = Object.assign({}, window.view, { query: window.query, selectedIndex: window.selectedIndex })
     window.stack = saved.concat([next])
     if (next.kind === "clipboard") window.clipboardFilter = "all"
+    if (next.kind === "package") window.packageFilter = "all"
     window.query = next.kind === "alias" ? (next.value || "") : ""
     window.rebuild(true)
   }
@@ -579,6 +586,7 @@ PanelWindow {
     window.dropdownOpen = false
     if (window.activeFilter === id) return
     if (window.clipboardView) window.clipboardFilter = id
+    else if (window.packageView) window.packageFilter = id
     else window.rootFilter = id
     window.rebuild(true)
   }
@@ -856,7 +864,8 @@ PanelWindow {
       }
       if (window.grid && !ctrl && !alt && (key === Qt.Key_Left || key === Qt.Key_Right)) { window.moveColumn(key === Qt.Key_Left ? -1 : 1); return true }
       if (ctrl && shift && key === Qt.Key_P) { window.performIfOffered(["pin", "unpin"]); return true }
-      if (ctrl && !shift && key === Qt.Key_O) { window.performIfOffered(["open-link"]); return true }
+      if (ctrl && !shift && key === Qt.Key_O) { window.performIfOffered(["open-link", "open-url"]); return true }
+      if (ctrl && !shift && key === Qt.Key_X) { window.performIfOffered(["remove"]); return true }
       if (key === Qt.Key_PageUp) { window.move(-8); return true }
       if (key === Qt.Key_PageDown) { window.move(8); return true }
       if (ctrl && shift && key === Qt.Key_F) { window.performIfOffered(["favorite-add", "favorite-remove"]); return true }
@@ -891,7 +900,9 @@ PanelWindow {
     function onCalculatorRevisionChanged() { if (window.shown && !window.actionPanelOpen && window.query) window.rebuild(false) }
     // A copy, pin or delete: refresh an open Clipboard History.
     function onNotification(method) {
-      if (method !== "clipboard.stateChanged" && method !== "themes.changed") return
+      // A package's pacman -Si details arrived: redraw the pane and actions only.
+      if (method === "packages.detailChanged") { window.clipboardRevision++; return }
+      if (method !== "clipboard.stateChanged" && method !== "themes.changed" && method !== "packages.changed") return
       window.clipboardRevision++
       if (window.shown && window.splitView && !window.actionPanelOpen && !window.alert) window.rebuild(false)
     }
@@ -1219,6 +1230,7 @@ PanelWindow {
           text: window.view.kind === "alias" ? window.view.title
             : window.view.kind === "calculator-history" && !window.query ? "No Calculations Yet"
             : window.clipboardView && !window.query && window.clipboardFilter === "all" ? "No Clipboard Entries"
+            : window.packageView && window.backend.loading ? "Loading packages…"
             : (window.backend.ready ? "No results" : "Loading…")
           color: window.look.foreground
           font.family: window.look.fontFamily

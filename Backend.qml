@@ -15,6 +15,7 @@ import "core/RootSearch.js" as RootSearch
 import "core/Calculator.js" as Calculator
 import "core/ClipboardHistory.js" as ClipboardHistory
 import "core/Themes.js" as Themes
+import "core/Packages.js" as Packages
 import "core/Emoji.js" as Emoji
 import "core/ScriptCommands.js" as ScriptCommands
 import "services"
@@ -43,7 +44,7 @@ Item {
   property var candidates: []
   property var candidatesById: ({})
   property int candidatesRevision: 0
-  readonly property bool loading: menuSource.loading || themeSource.loading || nativeSearch.pending !== null || emojiSearch.pending !== null
+  readonly property bool loading: menuSource.loading || themeSource.loading || packageSource.loading || nativeSearch.pending !== null || emojiSearch.pending !== null
   // Bumped when exchange rates or zone offsets arrive, so an open
   // calculator row re-evaluates.
   readonly property int calculatorRevision: (calculatorData.rates ? 1 : 0) + calculatorData.ratesFetchedAt + calculatorData.zonesAt
@@ -418,7 +419,34 @@ Item {
     throw new Error("Unknown action " + action)
   }
 
+  // --------------------------------------------------------------- packages
+
+  function packageEntry(id) { return Packages.find(packageSource.packages, id) }
+
+  function packageAction(action, id) {
+    var pkg = backend.packageEntry(id)
+    if (!pkg) throw new Error("No such package")
+    switch (action) {
+      case "open":
+      case "remove":
+        if (action === "remove" && !pkg.installed) throw new Error(pkg.name + " is not installed")
+        if (!packageSource.run(action, pkg)) throw new Error("Can't run pacman for " + pkg.name)
+        return { close: true }
+      case "copy-name":
+        backend.copyText(pkg.name)
+        return { close: true, hud: "Copied to Clipboard" }
+      case "open-url":
+        var info = packageSource.info[pkg.repo + "/" + pkg.name]
+        var url = info ? String(info["URL"] || "") : ""
+        if (!/^https?:\/\//.test(url)) throw new Error("No homepage for " + pkg.name)
+        Util.execArgv(["omarchy-launch-browser", url])
+        return { close: true }
+    }
+    throw new Error("Unknown action " + action)
+  }
+
   // ----------------------------------------------------------------- themes
+
 
   function themeEntry(id) {
     var slug = String(id).replace(/^theme:/, "")
@@ -516,6 +544,7 @@ Item {
           }
           backend.recordVisit(id, query)
           if (candidate.run.push && candidate.run.push.kind === "theme") themeSource.refresh()
+          if (candidate.run.push && candidate.run.push.kind === "package") packageSource.refresh()
           if (candidate.run.push) return { push: candidate.run.push }
           if (candidate.run.summon) backend.summonPlugin(candidate.run.summon, candidate.run.payload || "{}")
           return { close: true }
@@ -667,6 +696,8 @@ Item {
         if (view && view.kind === "menu") sections = RootSearch.submenuSections(backend.candidates, view.menuId, query, ctx, backend.deps)
         else if (view && view.kind === "theme")
           sections = Themes.sections(themeSource.themes, themeSource.current, query)
+        else if (view && view.kind === "package")
+          sections = Packages.sections(packageSource.packages, query, String(data && data.filter || "all"))
         else if (view && view.kind === "clipboard") sections = ClipboardHistory.sections(backend.clipboardEntries(), query, String(data && data.filter || "all"), ctx.nowMs)
         else if (view && view.kind === "emoji") sections = Emoji.sections(backend.emoji.list, query, Object.assign(backend.emojiState(), { fleaHits: data.fleaHits || null }))
         else if (view && view.kind === "calculator-history") sections = RootSearch.historySections(calculatorStore.doc.history, query, ctx.nowMs, Calculator.filterHistory)
@@ -684,6 +715,11 @@ Item {
         var rowId = String(data && data.id || "")
         if (rowId === RootSearch.CALCULATOR_ID) return RootSearch.actionsFor({ kind: "calculator" })
         if (rowId.indexOf("calculator-history:") === 0) return RootSearch.actionsFor({ kind: "calculator-history" })
+        if (rowId.indexOf("package:") === 0) {
+          var pkg = backend.packageEntry(rowId)
+          if (!pkg) throw new Error("No such package")
+          return Packages.actionsFor(pkg, packageSource.info[pkg.repo + "/" + pkg.name])
+        }
         if (rowId.indexOf("theme:") === 0) {
           var shown = backend.themeEntry(rowId)
           if (!shown) throw new Error("No such theme")
@@ -732,6 +768,7 @@ Item {
         return RootSearch.aboutFor(candidate, nowMs)
       },
       performAction: function(data) {
+        if (data && String(data.id).indexOf("package:") === 0) return backend.packageAction(String(data.action || "open"), data.id)
         if (data && String(data.id).indexOf("theme:") === 0) {
           var theme = backend.themeEntry(data.id)
           if (!theme) throw new Error("No such theme")
@@ -830,6 +867,18 @@ Item {
       deleteAll: function() { return backend.clipboardAction("delete-all-entries", "", true) }
     })
 
+    Rpc.register(backend.registry, "packages", {
+      getAll: function() { return packageSource.packages },
+      refresh: function() { packageSource.refresh(); return null },
+      getDetail: function(data) {
+        var pkg = backend.packageEntry(String(data && data.id || ""))
+        if (!pkg) return null
+        var key = pkg.repo + "/" + pkg.name
+        if (!packageSource.info[key]) packageSource.fetchInfo(pkg)
+        return Packages.detail(pkg, packageSource.info[key])
+      }
+    })
+
     Rpc.register(backend.registry, "themes", {
       getAll: function() { return { current: themeSource.current, themes: themeSource.themes } },
       getDetail: function(data) {
@@ -889,6 +938,12 @@ Item {
     enabled: backend.config.clipboardHistory
     onCaptured: function(observation) { backend.recordClipboard(observation) }
     onMessage: function(level, text) { backend.log(level, "clipboard", text, null) }
+  }
+
+  PackageSource {
+    id: packageSource
+    onLoaded: backend.emit("packages.changed", null)
+    onInfoLoaded: backend.emit("packages.detailChanged", null)
   }
 
   ThemeSource {

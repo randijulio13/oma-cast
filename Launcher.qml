@@ -119,6 +119,14 @@ Item {
     onPressed: root.toggleView("builtin:switch-theme", "theme")
   }
 
+  // Toggles Install Package directly: hl.dsp.global("omacast:packages").
+  GlobalShortcut {
+    appid: "omacast"
+    name: "packages"
+    description: "Toggle omacast Install Package"
+    onPressed: root.toggleView("builtin:install-package", "package")
+  }
+
   // Toggles Clipboard History directly: hl.dsp.global("omacast:clipboard").
   GlobalShortcut {
     appid: "omacast"
