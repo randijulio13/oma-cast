@@ -377,7 +377,8 @@ function detail(p, info) {
   } else {
     text += (text ? "\n\n" : "") + "Loading details…"
   }
-  return { category: "text", text: text, image: "", color: "", info: rows }
+  // The full name as the pane's title: a long one is elided in the list.
+  return { category: "text", title: p.name, text: text, image: "", color: "", info: rows }
 }
 
 function actionsFor(p, info) {

@@ -21,13 +21,35 @@ Item {
     color: Util.alpha(pane.look.foreground, 0.12)
   }
 
+  // An optional title above the preview (Packages: the full package name,
+  // which the list row may have to elide). Wraps instead of eliding.
+  Text {
+    id: title
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.top: parent.top
+    anchors.leftMargin: pane.px(14)
+    anchors.rightMargin: pane.px(14)
+    anchors.topMargin: pane.px(14)
+    visible: !!pane.detail && !!pane.detail.title
+    height: visible ? implicitHeight : 0
+    textFormat: Text.PlainText
+    text: pane.detail && pane.detail.title ? pane.detail.title : ""
+    color: pane.look.foreground
+    wrapMode: Text.WrapAnywhere
+    font.family: Style.fontFamily
+    font.pixelSize: Math.round(Style.font.body * pane.zoom)
+    font.bold: true
+  }
+
   Item {
     id: preview
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: parent.top
+    anchors.top: title.visible ? title.bottom : parent.top
     anchors.bottom: info.top
     anchors.margins: pane.px(14)
+    anchors.topMargin: title.visible ? pane.px(8) : pane.px(14)
     clip: true
 
     Text {

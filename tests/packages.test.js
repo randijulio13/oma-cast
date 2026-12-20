@@ -220,3 +220,9 @@ test("parseStore rejects malformed output", () => {
   assert.strictEqual(Packages.parseStore("repos x\n\u0003\n\nabc\n").count, 0)
   assert.strictEqual(Packages.parseStore("count all|all 1\n\u0003\n\na\tb\n\u0003\n\nab\tb\n").count, 0)
 })
+
+test("the detail pane carries the full package name as its title", () => {
+  const st = Packages.buildStore("", "aur a-really-long-package-name-that-the-list-row-elides-git 1-1", {}, {})
+  const p = Packages.find(st, "package:aur/a-really-long-package-name-that-the-list-row-elides-git")
+  assert.strictEqual(Packages.detail(p, null).title, "a-really-long-package-name-that-the-list-row-elides-git")
+})
