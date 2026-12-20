@@ -38,6 +38,8 @@ var BUILTINS = [
     glyph: "\uf0ea",                     // nf-fa-clipboard
     keywords: ["clipboard", "history", "paste", "copy", "pasteboard"],
     run: { push: { kind: "clipboard", title: "Clipboard History" } },
+    // Replaces Omarchy's clipboard panel in omacast's results. [D]
+    supersedes: ["omarchy:trigger.clipboard-history"],
     rootSearch: { when: "always" }
   },
   {
@@ -70,6 +72,8 @@ var BUILTINS = [
     glyph: "\uf118",                     // nf-fa-smile_o
     keywords: ["emoji", "emoticon", "smiley", "symbols", "picker"],
     run: { push: { kind: "emoji", title: "Search Emoji & Symbols" } },
+    // Replaces Omarchy's emoji panel in omacast's results. [D]
+    supersedes: ["omarchy:trigger.emoji"],
     rootSearch: { when: "always" }
   },
   {
