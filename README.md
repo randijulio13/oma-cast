@@ -188,17 +188,22 @@ o.bind("SUPER + CTRL + T", "omacast switch theme", hl.dsp.global("omacast:theme"
 
 Pressing the key again closes it.
 
-## Install Package
+## Packages
 
-**Install Package** searches every package in your pacman repos, with a detail pane from `pacman -Si`
-(dependencies, sizes, homepage). An empty search lists what you have installed; `Ctrl+P` filters to All,
-Installed or Not Installed. `↵` installs (or reinstalls/updates) in Omarchy's floating terminal with
-`sudo pacman -S`, `Ctrl+X` uninstalls with `sudo pacman -Rns` (pacman asks first), `Ctrl+O` opens the
-homepage and `Ctrl+Shift+C` copies the name. It replaces Omarchy's *Install › Package* picker in omacast's
-results. AUR packages aren't listed yet.
+**Packages** searches, installs, updates and removes packages from your pacman repos and the AUR, with a
+detail pane from `pacman -Si` / `yay -Si` (dependencies, sizes, homepage, AUR votes and maintainer). An empty
+search lists what you have installed. `Ctrl+P` holds two filters that combine: a status (All, Installed,
+Explicitly installed, Not installed) and a repository (each repo in `pacman.conf`, AUR, and local builds).
+
+`↵` installs (or updates/reinstalls) in Omarchy's floating terminal: `sudo pacman -S` for repo packages,
+`yay -S` for the AUR. `Ctrl+X` uninstalls with `sudo pacman -Rns` (pacman asks first), `Ctrl+O` opens the
+homepage and `Ctrl+Shift+C` copies the name. AUR packages match by name only, because the local AUR list has
+no descriptions; the AUR list needs `yay` and loads in the background (kept for an hour). It replaces
+Omarchy's *Install › Package*, *Install › AUR* and *Remove › Package* in omacast's results; the Omarchy menu
+keeps them.
 
 ```lua
-o.bind("SUPER + CTRL + I", "omacast install package", hl.dsp.global("omacast:packages"), { submap_universal = true })
+o.bind("SUPER + CTRL + I", "omacast packages", hl.dsp.global("omacast:packages"), { submap_universal = true })
 ```
 
 ## Script Commands

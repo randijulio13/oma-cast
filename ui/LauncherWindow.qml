@@ -139,14 +139,22 @@ PanelWindow {
   // Clipboard History's type dropdown (ref 04 App. A: All/Text/Images/…).
   property string clipboardFilter: "all"
   readonly property bool clipboardView: window.view.kind === "clipboard"
-  // Install Package's dropdown: All / Installed / Not Installed.
-  property string packageFilter: "all"
+  // Packages' dropdown holds two filters, status and repository, kept as
+  // "status|repo" (Packages.parseFilter).
+  property string packageFilter: Packages.DEFAULT_FILTER
   readonly property bool packageView: window.view.kind === "package"
+  property int packageRevision: 0
+  readonly property var packageFilterOptions: {
+    window.packageRevision
+    if (!window.packageView) return []
+    var r = window.backend.callSync("packages.getFilters", null)
+    return r.ok ? r.data : []
+  }
   // List on the left, DetailPane on the right.
   readonly property bool splitView: window.clipboardView || window.packageView || window.view.kind === "theme"
   // The dropdown: Clipboard History's types, or the root's (config rootFilter).
   readonly property bool hasFilter: window.clipboardView || window.packageView || (window.atRoot && window.backend.config.rootFilter)
-  readonly property var filterOptions: window.clipboardView ? ClipboardHistory.FILTERS : window.packageView ? Packages.FILTERS : RootSearch.FILTERS
+  readonly property var filterOptions: window.clipboardView ? ClipboardHistory.FILTERS : window.packageView ? window.packageFilterOptions : RootSearch.FILTERS
   readonly property string activeFilter: window.clipboardView ? window.clipboardFilter : window.packageView ? window.packageFilter : window.atRoot ? window.rootFilter : "all"
   property bool dropdownOpen: false
   property bool toastPanelOpen: false
@@ -311,7 +319,7 @@ PanelWindow {
     window.query = ""
     window.rootFilter = "all"
     window.clipboardFilter = "all"
-    window.packageFilter = "all"
+    window.packageFilter = Packages.DEFAULT_FILTER
     window.rebuild(true)
   }
 
@@ -321,7 +329,7 @@ PanelWindow {
     saved[saved.length - 1] = Object.assign({}, window.view, { query: window.query, selectedIndex: window.selectedIndex })
     window.stack = saved.concat([next])
     if (next.kind === "clipboard") window.clipboardFilter = "all"
-    if (next.kind === "package") window.packageFilter = "all"
+    if (next.kind === "package") window.packageFilter = Packages.DEFAULT_FILTER
     window.query = next.kind === "alias" ? (next.value || "") : ""
     window.rebuild(true)
   }
@@ -582,11 +590,15 @@ PanelWindow {
     dropdown.item.selectedIndex = Math.max(0, at)
   }
 
+  function filterActive(id) {
+    return window.packageView ? Packages.isActiveOption(window.packageFilter, id) : id === window.activeFilter
+  }
+
   function setRootFilter(id) {
     window.dropdownOpen = false
     if (window.activeFilter === id) return
     if (window.clipboardView) window.clipboardFilter = id
-    else if (window.packageView) window.packageFilter = id
+    else if (window.packageView) window.packageFilter = Packages.applyFilterOption(window.packageFilter, id)
     else window.rootFilter = id
     window.rebuild(true)
   }
@@ -902,6 +914,7 @@ PanelWindow {
     function onNotification(method) {
       // A package's pacman -Si details arrived: redraw the pane and actions only.
       if (method === "packages.detailChanged") { window.clipboardRevision++; return }
+      if (method === "packages.changed") window.packageRevision++
       if (method !== "clipboard.stateChanged" && method !== "themes.changed" && method !== "packages.changed") return
       window.clipboardRevision++
       if (window.shown && window.splitView && !window.actionPanelOpen && !window.alert) window.rebuild(false)
@@ -1119,9 +1132,10 @@ PanelWindow {
           Text {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: (window.filterOptions.filter(function(f) { return f.id === window.activeFilter })[0] || window.filterOptions[0]).title
+            text: window.packageView ? Packages.filterLabel(window.packageFilter)
+              : (window.filterOptions.filter(function(f) { return f.id === window.activeFilter })[0] || window.filterOptions[0]).title
             color: window.look.foreground
-            opacity: window.activeFilter === "all" ? 0.7 : 1
+            opacity: window.activeFilter === "all" || window.activeFilter === Packages.DEFAULT_FILTER ? 0.7 : 1
             font.family: window.look.fontFamily
             font.pixelSize: Math.round(Style.font.bodySmall * window.zoom)
           }
@@ -1405,7 +1419,7 @@ PanelWindow {
       sourceComponent: ActionPanel {
         placeholder: "Filter…"
         actions: window.filterOptions.map(function(f) {
-          return { id: f.id, title: f.title, shortcut: "", section: "filter", icon: f.id === window.activeFilter ? "✓" : " " }
+          return { id: f.id, title: f.title, shortcut: "", section: f.section || "filter", icon: window.filterActive(f.id) ? "✓" : " " }
         })
         look: window.look
         zoom: window.zoom

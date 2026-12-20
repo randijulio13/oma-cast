@@ -52,14 +52,15 @@ var BUILTINS = [
     rootSearch: { when: "always" }
   },
   {
-    id: "builtin:install-package",
-    title: "Install Package",
-    subtitle: "Packages",
+    id: "builtin:packages",
+    title: "Packages",
+    subtitle: "Install, update and remove",
     glyph: "\uf187",                     // nf-fa-archive
-    keywords: ["install", "package", "packages", "pacman", "pkg", "software", "uninstall", "remove", "arch"],
-    run: { push: { kind: "package", title: "Install Package" } },
-    // Replaces Omarchy's fzf package picker in omacast's results. [D]
-    supersedes: ["omarchy:install.package"],
+    keywords: ["install", "package", "packages", "pacman", "pkg", "software", "uninstall", "remove", "update", "aur", "yay", "arch"],
+    run: { push: { kind: "package", title: "Packages" } },
+    // Replaces Omarchy's fzf package pickers in omacast's results; the
+    // Omarchy menu itself keeps them. [D]
+    supersedes: ["omarchy:install.package", "omarchy:install.aur", "omarchy:remove.package"],
     rootSearch: { when: "always" }
   },
   {

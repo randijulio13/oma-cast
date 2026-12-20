@@ -44,7 +44,7 @@ Item {
   property var candidates: []
   property var candidatesById: ({})
   property int candidatesRevision: 0
-  readonly property bool loading: menuSource.loading || themeSource.loading || packageSource.loading || nativeSearch.pending !== null || emojiSearch.pending !== null
+  readonly property bool loading: menuSource.loading || themeSource.loading || packageSource.loading || packageSource.aurLoading || nativeSearch.pending !== null || emojiSearch.pending !== null
   // Bumped when exchange rates or zone offsets arrive, so an open
   // calculator row re-evaluates.
   readonly property int calculatorRevision: (calculatorData.rates ? 1 : 0) + calculatorData.ratesFetchedAt + calculatorData.zonesAt
@@ -697,7 +697,7 @@ Item {
         else if (view && view.kind === "theme")
           sections = Themes.sections(themeSource.themes, themeSource.current, query)
         else if (view && view.kind === "package")
-          sections = Packages.sections(packageSource.packages, query, String(data && data.filter || "all"))
+          sections = Packages.sections(packageSource.packages, query, String(data && data.filter || Packages.DEFAULT_FILTER))
         else if (view && view.kind === "clipboard") sections = ClipboardHistory.sections(backend.clipboardEntries(), query, String(data && data.filter || "all"), ctx.nowMs)
         else if (view && view.kind === "emoji") sections = Emoji.sections(backend.emoji.list, query, Object.assign(backend.emojiState(), { fleaHits: data.fleaHits || null }))
         else if (view && view.kind === "calculator-history") sections = RootSearch.historySections(calculatorStore.doc.history, query, ctx.nowMs, Calculator.filterHistory)
@@ -870,6 +870,8 @@ Item {
     Rpc.register(backend.registry, "packages", {
       getAll: function() { return packageSource.packages },
       refresh: function() { packageSource.refresh(); return null },
+      getFilters: function() { return Packages.filterOptions(packageSource.repoList) },
+      getStatus: function() { return { count: packageSource.packages.length, aur: packageSource.aurAvailable, aurLoading: packageSource.aurLoading, loading: packageSource.loading } },
       getDetail: function(data) {
         var pkg = backend.packageEntry(String(data && data.id || ""))
         if (!pkg) return null
