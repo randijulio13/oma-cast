@@ -127,6 +127,14 @@ Item {
     onPressed: root.toggleView("builtin:packages", "package")
   }
 
+  // Toggles Plugins directly: hl.dsp.global("omacast:plugins").
+  GlobalShortcut {
+    appid: "omacast"
+    name: "plugins"
+    description: "Toggle omacast Plugins"
+    onPressed: root.toggleView("builtin:plugins", "plugin")
+  }
+
   // Toggles Clipboard History directly: hl.dsp.global("omacast:clipboard").
   GlobalShortcut {
     appid: "omacast"

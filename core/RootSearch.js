@@ -66,6 +66,19 @@ var BUILTINS = [
     rootSearch: { when: "always" }
   },
   {
+    id: "builtin:plugins",
+    title: "Plugins",
+    subtitle: "Enable, disable and remove shell plugins",
+    glyph: "\uf1e6",                     // nf-fa-plug
+    keywords: ["plugin", "plugins", "extension", "extensions", "widget", "widgets", "enable", "disable", "remove", "clone", "shell", "bar"],
+    run: { push: { kind: "plugin", title: "Plugins" } },
+    // Replaces Omarchy's plugin pickers in omacast's results; the Omarchy
+    // menu itself keeps them. [D]
+    supersedes: ["omarchy:setup.plugin", "omarchy:setup.plugin.enable", "omarchy:setup.plugin.disable",
+      "omarchy:setup.plugin.remove", "omarchy:setup.plugin.clone", "omarchy:setup.plugin.add"],
+    rootSearch: { when: "always" }
+  },
+  {
     id: "builtin:emoji-picker",
     title: "Search Emoji & Symbols",
     subtitle: "Emoji & Symbols",

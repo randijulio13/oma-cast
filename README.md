@@ -203,7 +203,21 @@ Omarchy's *Install › Package*, *Install › AUR* and *Remove › Package* in o
 keeps them.
 
 ```lua
-o.bind("SUPER + CTRL + I", "omacast packages", hl.dsp.global("omacast:packages"), { submap_universal = true })
+o.bind("SUPER + SHIFT + CTRL + P", "omacast packages", hl.dsp.global("omacast:packages"), { submap_universal = true })
+```
+
+
+## Plugins
+
+**Plugins** lists Omarchy's shell plugins, the built-in ones and the ones you installed, with a ✓ on those that
+are enabled. `Ctrl+P` filters by status (enabled, disabled) and by source (Omarchy, installed by you), and the
+pane on the right shows the description, version, author, homepage and folder. `↵` enables or disables the
+selected plugin; the shell reloads after that, so omacast closes. `Ctrl+X` removes a plugin you installed and
+Clone copies a built-in one into your config, both in Omarchy's floating terminal; **Add Plugin…** in the
+actions (`Ctrl+K`) installs one from git. To open it from a key, bind the global shortcut:
+
+```lua
+o.bind("SUPER + SHIFT + CTRL + L", "omacast plugins", hl.dsp.global("omacast:plugins"), { submap_universal = true })
 ```
 
 ## Script Commands
@@ -311,7 +325,7 @@ omacast build-search            # build the optional search helper (needs cargo)
 omacast install | uninstall
 ```
 
-Global shortcuts for Hyprland binds: `omacast:toggle`, `omacast:clipboard`, `omacast:emoji`, `omacast:theme`, `omacast:packages`.
+Global shortcuts for Hyprland binds: `omacast:toggle`, `omacast:clipboard`, `omacast:emoji`, `omacast:theme`, `omacast:packages`, `omacast:plugins`.
 Bind them with `submap_universal = true` so they still work while omacast is open.
 
 ### Dependencies and network access

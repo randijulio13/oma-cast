@@ -32,7 +32,6 @@ Item {
     anchors.rightMargin: pane.px(14)
     anchors.topMargin: pane.px(14)
     visible: !!pane.detail && !!pane.detail.title
-    height: visible ? implicitHeight : 0
     textFormat: Text.PlainText
     text: pane.detail && pane.detail.title ? pane.detail.title : ""
     color: pane.look.foreground

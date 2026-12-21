@@ -16,6 +16,7 @@ import "core/Calculator.js" as Calculator
 import "core/ClipboardHistory.js" as ClipboardHistory
 import "core/Themes.js" as Themes
 import "core/Packages.js" as Packages
+import "core/Plugins.js" as Plugins
 import "core/Emoji.js" as Emoji
 import "core/ScriptCommands.js" as ScriptCommands
 import "services"
@@ -44,7 +45,7 @@ Item {
   property var candidates: []
   property var candidatesById: ({})
   property int candidatesRevision: 0
-  readonly property bool loading: menuSource.loading || themeSource.loading || packageSource.loading || packageSource.aurLoading || nativeSearch.pending !== null || emojiSearch.pending !== null
+  readonly property bool loading: menuSource.loading || themeSource.loading || packageSource.loading || packageSource.aurLoading || pluginSource.loading || nativeSearch.pending !== null || emojiSearch.pending !== null
   // Bumped when exchange rates or zone offsets arrive, so an open
   // calculator row re-evaluates.
   readonly property int calculatorRevision: (calculatorData.rates ? 1 : 0) + calculatorData.ratesFetchedAt + calculatorData.zonesAt
@@ -463,6 +464,42 @@ Item {
     throw new Error("Unknown action " + action)
   }
 
+  // ---------------------------------------------------------------- plugins
+
+  function pluginEntry(id) { return Plugins.find(pluginSource.plugins, id) }
+
+  function pluginAction(action, id) {
+    if (action === "add") {
+      if (!pluginSource.run("add", null)) throw new Error("Can't open the plugin installer")
+      return { close: true }
+    }
+    var plugin = backend.pluginEntry(id)
+    if (!plugin) throw new Error("No such plugin")
+    switch (action) {
+      case "open":
+        if (!pluginSource.run("open", plugin)) throw new Error(plugin.name + " can't be " + (plugin.enabled ? "disabled" : "enabled") + " here")
+        // The shell reloads its configuration (and omacast with it) once
+        // shell.json changes, so the window closes rather than waiting.
+        return { close: true, hud: (plugin.enabled ? "Disabling " : "Enabling ") + plugin.name }
+      case "remove":
+      case "clone":
+        if (!pluginSource.run(action, plugin)) throw new Error("Can't " + action + " " + plugin.name)
+        return { close: true }
+      case "copy-id":
+        backend.copyText(plugin.id)
+        return { close: true, hud: "Copied to Clipboard" }
+      case "open-url":
+        if (!/^https?:\/\//.test(plugin.url)) throw new Error("No homepage for " + plugin.name)
+        Util.execArgv(["omarchy-launch-browser", plugin.url])
+        return { close: true }
+      case "open-folder":
+        if (!plugin.sourceDir) throw new Error("No folder for " + plugin.name)
+        Util.execArgv(["xdg-open", plugin.sourceDir])
+        return { close: true }
+    }
+    throw new Error("Unknown action " + action)
+  }
+
   // ----------------------------------------------------------------- themes
 
 
@@ -563,6 +600,7 @@ Item {
           backend.recordVisit(id, query)
           if (candidate.run.push && candidate.run.push.kind === "theme") themeSource.refresh()
           if (candidate.run.push && candidate.run.push.kind === "package") packageSource.refresh()
+          if (candidate.run.push && candidate.run.push.kind === "plugin") pluginSource.refresh()
           if (candidate.run.push) return { push: candidate.run.push }
           if (candidate.run.summon) backend.summonPlugin(candidate.run.summon, candidate.run.payload || "{}")
           return { close: true }
@@ -716,6 +754,8 @@ Item {
           sections = Themes.sections(themeSource.themes, themeSource.current, query)
         else if (view && view.kind === "package")
           sections = Packages.sections(packageSource.store, query, String(data && data.filter || Packages.DEFAULT_FILTER))
+        else if (view && view.kind === "plugin")
+          sections = Plugins.sections(pluginSource.plugins, query, String(data && data.filter || Plugins.DEFAULT_FILTER))
         else if (view && view.kind === "clipboard") sections = ClipboardHistory.sections(backend.clipboardEntries(), query, String(data && data.filter || "all"), ctx.nowMs)
         else if (view && view.kind === "emoji") sections = Emoji.sections(backend.emoji.list, query, Object.assign(backend.emojiState(), { fleaHits: data.fleaHits || null }))
         else if (view && view.kind === "calculator-history") sections = RootSearch.historySections(calculatorStore.doc.history, query, ctx.nowMs, Calculator.filterHistory)
@@ -737,6 +777,11 @@ Item {
           var pkg = backend.packageEntry(rowId)
           if (!pkg) throw new Error("No such package")
           return Packages.actionsFor(pkg, packageSource.info[pkg.repo + "/" + pkg.name])
+        }
+        if (rowId.indexOf("plugin:") === 0) {
+          var plugin = backend.pluginEntry(rowId)
+          if (!plugin) throw new Error("No such plugin")
+          return Plugins.actionsFor(plugin, pluginSource.plugins)
         }
         if (rowId.indexOf("theme:") === 0) {
           var shown = backend.themeEntry(rowId)
@@ -787,6 +832,7 @@ Item {
       },
       performAction: function(data) {
         if (data && String(data.id).indexOf("package:") === 0) return backend.packageAction(String(data.action || "open"), data.id)
+        if (data && String(data.id).indexOf("plugin:") === 0) return backend.pluginAction(String(data.action || "open"), data.id)
         if (data && String(data.id).indexOf("theme:") === 0) {
           var theme = backend.themeEntry(data.id)
           if (!theme) throw new Error("No such theme")
@@ -899,6 +945,16 @@ Item {
       }
     })
 
+    Rpc.register(backend.registry, "plugins", {
+      getAll: function() { return pluginSource.plugins },
+      refresh: function() { pluginSource.refresh(); return null },
+      getFilters: function() { return Plugins.filterOptions() },
+      getDetail: function(data) {
+        var plugin = backend.pluginEntry(String(data && data.id || ""))
+        return plugin ? Plugins.detail(plugin, pluginSource.plugins) : null
+      }
+    })
+
     Rpc.register(backend.registry, "themes", {
       getAll: function() { return { current: themeSource.current, themes: themeSource.themes } },
       getDetail: function(data) {
@@ -965,6 +1021,11 @@ Item {
     cacheDir: backend.directoriesReady ? backend.paths.cache : ""
     onLoaded: backend.emit("packages.changed", null)
     onInfoLoaded: backend.emit("packages.detailChanged", null)
+  }
+
+  PluginSource {
+    id: pluginSource
+    onLoaded: backend.emit("plugins.changed", null)
   }
 
   ThemeSource {

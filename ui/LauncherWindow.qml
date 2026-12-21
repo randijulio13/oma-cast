@@ -11,6 +11,7 @@ import "../core/Rows.js" as Rows
 import "../core/Emoji.js" as Emoji
 import "../core/ClipboardHistory.js" as ClipboardHistory
 import "../core/Packages.js" as Packages
+import "../core/Plugins.js" as Plugins
 import "../core/ScriptCommands.js" as ScriptCommands
 
 // Omarchy 4.0.x dropped qs.Ui.OverlayWindow; this is the same full-screen
@@ -155,12 +156,15 @@ PanelWindow {
     var r = window.backend.callSync("packages.getFilters", null)
     return r.ok ? r.data : []
   }
+  // Plugins: the same two-filter dropdown, "status|source" (Plugins.parseFilter).
+  property string pluginFilter: Plugins.DEFAULT_FILTER
+  readonly property bool pluginView: window.view.kind === "plugin"
   // List on the left, DetailPane on the right.
-  readonly property bool splitView: window.clipboardView || window.packageView || window.view.kind === "theme"
+  readonly property bool splitView: window.clipboardView || window.packageView || window.pluginView || window.view.kind === "theme"
   // The dropdown: Clipboard History's types, or the root's (config rootFilter).
-  readonly property bool hasFilter: window.clipboardView || window.packageView || (window.atRoot && window.backend.config.rootFilter)
-  readonly property var filterOptions: window.clipboardView ? ClipboardHistory.FILTERS : window.packageView ? window.packageFilterOptions : RootSearch.FILTERS
-  readonly property string activeFilter: window.clipboardView ? window.clipboardFilter : window.packageView ? window.packageFilter : window.atRoot ? window.rootFilter : "all"
+  readonly property bool hasFilter: window.clipboardView || window.packageView || window.pluginView || (window.atRoot && window.backend.config.rootFilter)
+  readonly property var filterOptions: window.clipboardView ? ClipboardHistory.FILTERS : window.packageView ? window.packageFilterOptions : window.pluginView ? Plugins.filterOptions() : RootSearch.FILTERS
+  readonly property string activeFilter: window.clipboardView ? window.clipboardFilter : window.packageView ? window.packageFilter : window.pluginView ? window.pluginFilter : window.atRoot ? window.rootFilter : "all"
   property bool dropdownOpen: false
   property bool toastPanelOpen: false
   property bool aboutOpen: false
@@ -189,6 +193,7 @@ PanelWindow {
     : window.clipboardView ? "Type to filter entries…"
     : window.view.kind === "theme" ? "Search themes…"
     : window.packageView ? "Search packages…"
+    : window.pluginView ? "Search plugins…"
     : window.grid ? "Search Emoji & Symbols…"
     : "Search for apps and commands…"
 
@@ -210,7 +215,7 @@ PanelWindow {
   readonly property var clipboardDetail: {
     window.clipboardRevision
     if (!window.splitView || !window.selectedRow) return null
-    var r = window.backend.callSync(window.clipboardView ? "clipboard.getDetail" : window.packageView ? "packages.getDetail" : "themes.getDetail", { id: window.selectedRow.itemId })
+    var r = window.backend.callSync(window.clipboardView ? "clipboard.getDetail" : window.packageView ? "packages.getDetail" : window.pluginView ? "plugins.getDetail" : "themes.getDetail", { id: window.selectedRow.itemId })
     return r.ok ? r.data : null
   }
 
@@ -325,6 +330,7 @@ PanelWindow {
     window.rootFilter = "all"
     window.clipboardFilter = "all"
     window.packageFilter = Packages.DEFAULT_FILTER
+    window.pluginFilter = Plugins.DEFAULT_FILTER
     window.rebuild(true)
   }
 
@@ -335,6 +341,7 @@ PanelWindow {
     window.stack = saved.concat([next])
     if (next.kind === "clipboard") window.clipboardFilter = "all"
     if (next.kind === "package") window.packageFilter = Packages.DEFAULT_FILTER
+    if (next.kind === "plugin") window.pluginFilter = Plugins.DEFAULT_FILTER
     window.query = next.kind === "alias" ? (next.value || "") : ""
     window.rebuild(true)
   }
@@ -596,7 +603,8 @@ PanelWindow {
   }
 
   function filterActive(id) {
-    return window.packageView ? Packages.isActiveOption(window.packageFilter, id) : id === window.activeFilter
+    return window.packageView ? Packages.isActiveOption(window.packageFilter, id)
+      : window.pluginView ? Plugins.isActiveOption(window.pluginFilter, id) : id === window.activeFilter
   }
 
   function setRootFilter(id) {
@@ -604,6 +612,7 @@ PanelWindow {
     if (window.activeFilter === id) return
     if (window.clipboardView) window.clipboardFilter = id
     else if (window.packageView) window.packageFilter = Packages.applyFilterOption(window.packageFilter, id)
+    else if (window.pluginView) window.pluginFilter = Plugins.applyFilterOption(window.pluginFilter, id)
     else window.rootFilter = id
     window.rebuild(true)
   }
@@ -938,7 +947,7 @@ PanelWindow {
       // A package's pacman -Si details arrived: redraw the pane and actions only.
       if (method === "packages.detailChanged") { window.clipboardRevision++; return }
       if (method === "packages.changed") window.packageRevision++
-      if (method !== "clipboard.stateChanged" && method !== "themes.changed" && method !== "packages.changed") return
+      if (method !== "clipboard.stateChanged" && method !== "themes.changed" && method !== "packages.changed" && method !== "plugins.changed") return
       window.clipboardRevision++
       if (window.shown && window.splitView && !window.actionPanelOpen && !window.alert) window.rebuild(false)
     }
@@ -1167,9 +1176,10 @@ PanelWindow {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: window.packageView ? Packages.filterLabel(window.packageFilter)
+              : window.pluginView ? Plugins.filterLabel(window.pluginFilter)
               : (window.filterOptions.filter(function(f) { return f.id === window.activeFilter })[0] || window.filterOptions[0]).title
             color: window.look.foreground
-            opacity: window.activeFilter === "all" || window.activeFilter === Packages.DEFAULT_FILTER ? 0.7 : 1
+            opacity: window.activeFilter === "all" || window.activeFilter === Packages.DEFAULT_FILTER || window.activeFilter === Plugins.DEFAULT_FILTER ? 0.7 : 1
             font.family: window.look.fontFamily
             font.pixelSize: Math.round(Style.font.bodySmall * window.zoom)
           }
@@ -1282,6 +1292,7 @@ PanelWindow {
             : window.view.kind === "calculator-history" && !window.query ? "No Calculations Yet"
             : window.clipboardView && !window.query && window.clipboardFilter === "all" ? "No Clipboard Entries"
             : window.packageView && window.backend.loading ? "Loading packages…"
+            : window.pluginView && window.backend.loading ? "Loading plugins…"
             : (window.backend.ready ? "No results" : "Loading…")
           color: window.look.foreground
           font.family: window.look.fontFamily
