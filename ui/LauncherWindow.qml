@@ -1216,7 +1216,9 @@ PanelWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         // Clipboard History is list on the left, detail on the right (ref 04 §2 master-detail).
-        width: window.splitView ? Math.round(parent.width * 0.4) : parent.width
+        // In a split view the selected row's highlight stops short of the
+        // pane's divider instead of touching it.
+        width: window.splitView ? Math.round(parent.width * 0.4) - window.px(8) : parent.width
         anchors.topMargin: window.px(4)
         anchors.bottomMargin: window.px(4)
         visible: window.view.kind !== "alias"
@@ -1245,6 +1247,7 @@ PanelWindow {
       DetailPane {
         visible: window.splitView && rows.count > 0 && !!detail
         anchors.left: list.right
+        anchors.leftMargin: window.px(8)
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
