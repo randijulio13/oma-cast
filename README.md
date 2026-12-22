@@ -73,16 +73,20 @@ this to your Hyprland config:
 
 ```lua
 o.bind("ALT + SPACE", "omacast launcher", hl.dsp.global("omacast:toggle"), { submap_universal = true })
--- While omacast is open it switches Hyprland to this submap, so Super+J/K reach the launcher.
-hl.define_submap("omacast", function()
-  hl.bind("SUPER + F24", hl.dsp.no_op()) -- a submap needs one bind to exist
-end)
 -- Blur behind the launcher under Glassy Windows.
 hl.layer_rule({ match = { namespace = "^omacast$" }, blur = true, ignore_alpha = 0.3 })
 ```
 
-An `omacast.lua` written by an older version has only the first line. Add the rest to get Super+J/K and the
-glass blur; without the submap, Super+J/K stay Hyprland's and everything else works as before.
+Setup no longer adds an `omacast` submap. While omacast is open the plugin asks Hyprland for that submap, and
+with it defined every key that isn't `submap_universal` (volume, brightness, media keys and the rest of
+Omarchy's binds) stops working until the launcher closes. Without it Hyprland just stays in its default submap:
+everything keeps working, and Super+J/K stay Hyprland's. To trade the global keys for Super+J/K navigation, add:
+
+```lua
+hl.define_submap("omacast", function()
+  hl.bind("SUPER + F24", hl.dsp.no_op()) -- a submap needs one bind to exist
+end)
+```
 
 Update with `omarchy plugin update typecraft.omacast`.
 
@@ -271,7 +275,7 @@ monitor-input-cycle "$1" && echo "Switching display"
 | `Ctrl +` / `Ctrl −` / `Ctrl 0` | Zoom |
 
 With `"navigationBindings": "vim-motions"`, `Ctrl+J` / `Ctrl+K` move and the action panel moves to `Alt+K`.
-Super+J/K need the `omacast` submap from [Install](#install).
+Super+J/K (and Super+V / Super+Backspace) need the optional `omacast` submap from [Install](#install).
 
 ## Settings
 
