@@ -69,6 +69,17 @@ PanelWindow {
     id: keyboardProbe
     readonly property bool active: Window.active
   }
+  // Another overlay (the wallpaper picker, Omarchy's menu, …) mapped while
+  // omacast is shown stacks above it and takes the keyboard. Two modal
+  // overlays fighting over input helps no one: close, unless the user keeps
+  // omacast open on focus loss. Only after omacast held the keyboard once
+  // during this show, since it starts out without it. [D]
+  property bool keyboardSeen: false
+  onHasKeyboardChanged: {
+    if (!window.shown) return
+    if (window.hasKeyboard) window.keyboardSeen = true
+    else if (window.keyboardSeen && !window.backend.config.keepVisibleOnFocusLoss) window.dismissRequested()
+  }
   anchors { top: true; bottom: true; left: true; right: true }
   color: "transparent"
   exclusionMode: ExclusionMode.Ignore
@@ -283,6 +294,7 @@ PanelWindow {
   // A reload or disable while shown would otherwise leave Hyprland in the submap.
   Component.onDestruction: if (window.shown && window.usingHyprland) Hyprland.dispatch('hl.dsp.submap("reset")')
   onShownChanged: {
+    window.keyboardSeen = window.shown && window.hasKeyboard
     // The "omacast" submap (omacast.lua) lets Super+J/K past Hyprland's binds.
     if (window.usingHyprland) Hyprland.dispatch('hl.dsp.submap("' + (window.shown ? "omacast" : "reset") + '")')
     if (window.shown) {

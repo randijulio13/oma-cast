@@ -25,7 +25,25 @@ Item {
     root.opened = true
     root.openedAt = Date.now()
     launcher.prepare(payload)
-    if (!wasOpen) backend.emit("window.visibilityChanged", { visible: true })
+    if (!wasOpen) {
+      root.hideOtherOverlays()
+      backend.emit("window.visibilityChanged", { visible: true })
+    }
+  }
+
+  // One modal overlay at a time. omacast's surface stays mapped, so an
+  // Omarchy overlay mapped after it (the wallpaper picker, the menu, …) stacks
+  // above it on the same layer and keeps the keyboard. Close those first. The
+  // scoped plugin shell refuses hide() for other plugins, so go through the
+  // shell's IPC. Fixed ids only: no user text in argv. [D]
+  readonly property var exclusiveOverlays: [
+    "omarchy.image-picker", "omarchy.menu", "omarchy.emojis",
+    "omarchy.clipboard", "omarchy.reminders"
+  ]
+  function hideOtherOverlays() {
+    Quickshell.execDetached(["bash", "-c",
+      'for id in "$@"; do omarchy-shell shell hide "$id" >/dev/null 2>&1; done',
+      "omacast-hide-overlays"].concat(root.exclusiveOverlays))
   }
 
   function close() {
