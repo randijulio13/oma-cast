@@ -34,6 +34,7 @@ Usage: omacast <command> [args]
 
 Launcher
   toggle                 Show or hide the launcher
+  toggle <commandId>     Run a command, or close it if it is already on screen
   show | hide            Show or hide it
   run <commandId>        Open a command directly
   call <method> [json]   Call a backend method, e.g. omacast call system.info
@@ -352,7 +353,12 @@ cmd_doctor() {
 }
 
 case "${1:-}" in
-  toggle|show|hide) need_shell; ipc "$1" >/dev/null ;;
+  toggle)
+    need_shell
+    # With a command id: run it, or close the launcher if that command's view
+    # is already on screen (so its hotkey toggles, like omacast:clipboard).
+    if [[ -n ${2:-} ]]; then ipc toggleRun "$2"; else ipc toggle >/dev/null; fi ;;
+  show|hide) need_shell; ipc "$1" >/dev/null ;;
   run) need_shell; [[ -n ${2:-} ]] || die "usage: omacast run <commandId>"; ipc run "$2" ;;
   call) need_shell; [[ -n ${2:-} ]] || die "usage: omacast call <method> [json]"; ipc call "$2" "${3:-}" ;;
   ping) need_shell; ipc ping ;;

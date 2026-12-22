@@ -80,6 +80,23 @@ Item {
     else root.run(commandId)
   }
 
+  // The view the last run() pushed, so a command's hotkey can close it again
+  // (omacast:emoji, `omacast toggle <commandId>`). [D]
+  property string lastRunId: ""
+  property string lastRunKey: ""
+  function viewKey(view) {
+    return view ? String(view.kind || "") + "|" + String(view.menuId || "") + "|" + String(view.title || "") : ""
+  }
+
+  function toggleRun(commandId) {
+    if (root.opened && root.lastRunId === commandId && launcher.stack.length === 2
+        && root.viewKey(launcher.view) === root.lastRunKey) {
+      root.hide()
+      return { ok: true, data: { close: true } }
+    }
+    return root.run(commandId)
+  }
+
   function run(commandId) {
     // `omacast run` is explicit, so it skips the confirmation alert.
     var r = backend.callSync("rootSearch.performAction", { id: commandId, action: "open", query: "", confirmed: true })
@@ -89,6 +106,8 @@ Item {
       root.show()
       launcher.popToRoot()
       launcher.push(outcome.push)
+      root.lastRunId = commandId
+      root.lastRunKey = root.viewKey(launcher.view)
     } else if (outcome.close) {
       root.hide()
       if (outcome.hud) launcher.hud(outcome.hud)
@@ -183,8 +202,8 @@ Item {
   GlobalShortcut {
     appid: "omacast"
     name: "emoji"
-    description: "Open omacast Emoji & Symbols"
-    onPressed: root.run("builtin:emoji-picker")
+    description: "Toggle omacast Emoji & Symbols"
+    onPressed: root.toggleRun("builtin:emoji-picker")
   }
 
   IpcHandler {
@@ -215,6 +234,10 @@ Item {
 
     function run(commandId: string): string {
       return JSON.stringify(root.run(commandId))
+    }
+
+    function toggleRun(commandId: string): string {
+      return JSON.stringify(root.toggleRun(commandId))
     }
 
     function call(method: string, dataJson: string): string {
