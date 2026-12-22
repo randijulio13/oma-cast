@@ -129,6 +129,24 @@ Item {
     onPressed: root.toggle()
   }
 
+  // The root list showing only Applications: hl.dsp.global("omacast:apps").
+  // A second press while it is on screen closes the launcher.
+  function toggleApps() {
+    if (root.opened && launcher.atRoot && launcher.rootFilter === "applications") {
+      root.hide()
+      return
+    }
+    launcher.popToRoot("applications")
+    root.show()
+  }
+
+  GlobalShortcut {
+    appid: "omacast"
+    name: "apps"
+    description: "Toggle omacast Applications"
+    onPressed: root.toggleApps()
+  }
+
   // Toggles Switch Theme directly: hl.dsp.global("omacast:theme").
   GlobalShortcut {
     appid: "omacast"

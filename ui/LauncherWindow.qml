@@ -336,10 +336,11 @@ PanelWindow {
     onTriggered: window.popToRoot()
   }
 
-  function popToRoot() {
+  // `filter` opens the root on one of its dropdown filters (omacast:apps). [D]
+  function popToRoot(filter) {
     window.stack = [{ kind: "root", title: "omacast", query: "" }]
     window.query = ""
-    window.rootFilter = "all"
+    window.rootFilter = typeof filter === "string" ? filter : "all"
     window.clipboardFilter = "all"
     window.packageFilter = Packages.DEFAULT_FILTER
     window.pluginFilter = Plugins.DEFAULT_FILTER
